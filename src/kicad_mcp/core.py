@@ -30,9 +30,26 @@ def project_path(project_name: str, root: Path | None = None) -> Path:
     return project
 
 
-def empty_board_text(width_mm: float = 50.0, height_mm: float = 35.0) -> str:
+def empty_board_text(
+    width_mm: float = 50.0,
+    height_mm: float = 35.0,
+    copper_layers: int = 2,
+) -> str:
     if not (20 <= width_mm <= 500 and 20 <= height_mm <= 500):
         raise ValueError("Board dimensions must be between 20 mm and 500 mm.")
+    if isinstance(copper_layers, bool) or not isinstance(copper_layers, int):
+        raise ValueError("copper_layers must be an integer.")
+    if copper_layers != 1 and not (
+        2 <= copper_layers <= 32 and copper_layers % 2 == 0
+    ):
+        raise ValueError(
+            "copper_layers must be 1 (single-sided) or an even number from 2 to 32."
+        )
+    stack_layers = max(copper_layers, 2)
+    inner_layers = "".join(
+        f'    ({index} "In{index}.Cu" signal)\n'
+        for index in range(1, stack_layers - 1)
+    )
     board_id = str(uuid.uuid4())
     return f'''(kicad_pcb
   (version 20241229)
@@ -41,7 +58,7 @@ def empty_board_text(width_mm: float = 50.0, height_mm: float = 35.0) -> str:
   (paper "A4")
   (layers
     (0 "F.Cu" signal)
-    (31 "B.Cu" signal)
+{inner_layers}    (31 "B.Cu" signal)
     (32 "B.Adhes" user)
     (33 "F.Adhes" user)
     (34 "B.Paste" user)

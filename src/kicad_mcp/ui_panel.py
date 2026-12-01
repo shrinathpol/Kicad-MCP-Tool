@@ -1,0 +1,409 @@
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox, scrolledtext, ttk
+from typing import Any
+
+from .core import workspace_root
+from .ollama_chat import (
+    DEFAULT_MODEL,
+    DEFAULT_OLLAMA_HOST,
+    MUTATING_TOOLS,
+    OllamaChatSession,
+    dispatch_tool_call,
+    list_ollama_models,
+)
+
+
+def is_mutating_tool(tool_name: str) -> bool:
+    """Return True if the named MCP tool modifies project files on disk."""
+    return tool_name in MUTATING_TOOLS
+
+
+def format_tool_preview(tool_name: str, arguments: dict[str, Any] | None) -> str:
+    """Format a human-readable preview of a tool call for user confirmation."""
+    action_type = "Modifies project files" if is_mutating_tool(tool_name) else "Read-only"
+    payload = json.dumps(arguments or {}, indent=2, default=str)
+    return f"Tool: {tool_name}\nImpact: {action_type}\nArguments:\n{payload}"
+
+
+def read_activity_events(
+    log_path: Path, offset: int = 0
+) -> tuple[list[dict[str, Any]], int]:
+    """Read newly appended JSONL live activity events from log_path starting at byte offset."""
+    if not log_path.is_file():
+        return [], offset
+    size = log_path.stat().st_size
+    if size < offset:
+        offset = 0
+    if size == offset:
+        return [], offset
+
+    events: list[dict[str, Any]] = []
+    with log_path.open("rb") as stream:
+        stream.seek(offset)
+        chunk = stream.read()
+        new_offset = stream.tell()
+
+    for raw_line in chunk.decode("utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            parsed = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            events.append(parsed)
+    return events, new_offset
+
+
+class KiCadAssistantWindow:
+    """Floating always-on-top Tkinter assistant panel backed by local Ollama + MCP."""
+
+    def __init__(
+        self,
+        model: str = DEFAULT_MODEL,
+        host: str = DEFAULT_OLLAMA_HOST,
+        workspace: str | None = None,
+        project_name: str = "",
+    ) -> None:
+        if workspace:
+            os.environ["KICAD_MCP_WORKSPACE"] = str(Path(workspace).expanduser().resolve())
+
+        self.host = host
+        self.root = tk.Tk()
+        self.root.title("KiCad MCP Assistant (Offline)")
+        self.root.geometry("540x680")
+        self.root.minsize(420, 480)
+
+        self.always_on_top_var = tk.BooleanVar(value=True)
+        self.confirm_edits_var = tk.BooleanVar(value=True)
+        self.model_var = tk.StringVar(value=model)
+        self.project_var = tk.StringVar(value=project_name)
+        self.workspace_var = tk.StringVar(value=str(workspace_root()))
+        self.status_var = tk.StringVar(value="Ready (offline localhost)")
+
+        self._busy = False
+        self._activity_offset = 0
+        self._last_activity_file: Path | None = None
+        self.session = OllamaChatSession(
+            model=model,
+            host=host,
+            confirm_mutating_tool=self._confirm_mutating_tool,
+        )
+
+        self._build_ui()
+        self._apply_topmost()
+        self._refresh_models(async_run=True)
+        self.root.after(250, self._poll_activity_log)
+
+    def _build_ui(self) -> None:
+        top_frame = ttk.Frame(self.root, padding=8)
+        top_frame.pack(fill=tk.X)
+
+        ttk.Label(top_frame, text="Model:").pack(side=tk.LEFT)
+        self.model_combo = ttk.Combobox(
+            top_frame,
+            textvariable=self.model_var,
+            width=24,
+            state="normal",
+        )
+        self.model_combo.pack(side=tk.LEFT, padx=(4, 4))
+        self.model_combo.bind("<<ComboboxSelected>>", self._on_model_changed)
+
+        ttk.Button(top_frame, text="Refresh", command=lambda: self._refresh_models(True)).pack(
+            side=tk.LEFT, padx=(0, 8)
+        )
+        ttk.Checkbutton(
+            top_frame,
+            text="Always on top",
+            variable=self.always_on_top_var,
+            command=self._apply_topmost,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Checkbutton(
+            top_frame,
+            text="Confirm edits",
+            variable=self.confirm_edits_var,
+        ).pack(side=tk.LEFT)
+
+        proj_frame = ttk.Frame(self.root, padding=(8, 0, 8, 6))
+        proj_frame.pack(fill=tk.X)
+        ttk.Label(proj_frame, text="Workspace:").grid(row=0, column=0, sticky=tk.W)
+        ttk.Entry(
+            proj_frame,
+            textvariable=self.workspace_var,
+            state="readonly",
+        ).grid(row=0, column=1, sticky=tk.EW, padx=(4, 8))
+        ttk.Label(proj_frame, text="Project:").grid(row=0, column=2, sticky=tk.W)
+        ttk.Entry(proj_frame, textvariable=self.project_var, width=18).grid(
+            row=0, column=3, sticky=tk.EW, padx=(4, 0)
+        )
+        proj_frame.columnconfigure(1, weight=1)
+
+        action_frame = ttk.Frame(self.root, padding=(8, 0, 8, 6))
+        action_frame.pack(fill=tk.X)
+        ttk.Button(
+            action_frame,
+            text="KiCad Status",
+            command=lambda: self._run_quick_tool("get_kicad_status", {}),
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(
+            action_frame,
+            text="Run ERC",
+            command=lambda: self._run_project_check("run_erc"),
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(
+            action_frame,
+            text="Run DRC",
+            command=lambda: self._run_project_check("run_drc"),
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(
+            action_frame,
+            text="Clear Chat",
+            command=self._clear_chat,
+        ).pack(side=tk.RIGHT)
+
+        self.transcript = scrolledtext.ScrolledText(
+            self.root,
+            wrap=tk.WORD,
+            state=tk.DISABLED,
+            font=("Consolas", 9),
+        )
+        self.transcript.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 6))
+
+        input_frame = ttk.Frame(self.root, padding=(8, 0, 8, 6))
+        input_frame.pack(fill=tk.X)
+        self.input_entry = ttk.Entry(input_frame)
+        self.input_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        self.input_entry.bind("<Return>", lambda _event: self._on_send())
+        self.send_button = ttk.Button(input_frame, text="Send", command=self._on_send)
+        self.send_button.pack(side=tk.RIGHT)
+
+        status_bar = ttk.Label(
+            self.root,
+            textvariable=self.status_var,
+            relief=tk.SUNKEN,
+            anchor=tk.W,
+            padding=(6, 2),
+        )
+        status_bar.pack(fill=tk.X, side=tk.BOTTOM)
+
+        self._append_transcript(
+            "System",
+            "Offline KiCad MCP assistant ready. File edits require confirmation when "
+            "'Confirm edits' is checked. Save/reload in KiCad after disk changes.",
+        )
+
+    def _apply_topmost(self) -> None:
+        self.root.attributes("-topmost", bool(self.always_on_top_var.get()))
+
+    def _activity_log_path(self) -> Path | None:
+        project = self.project_var.get().strip()
+        workspace = self.workspace_var.get().strip()
+        if not project or not workspace:
+            return None
+        return Path(workspace) / project / ".kicad_mcp_activity.jsonl"
+
+    def _poll_activity_log(self) -> None:
+        try:
+            log_path = self._activity_log_path()
+            if log_path != self._last_activity_file:
+                self._last_activity_file = log_path
+                self._activity_offset = 0
+            if log_path is not None:
+                events, new_offset = read_activity_events(
+                    log_path, self._activity_offset
+                )
+                self._activity_offset = new_offset
+                for event in events:
+                    step = str(event.get("step") or "update")
+                    detail = str(event.get("detail") or "")
+                    self._append_transcript(f"LIVE:{step}", detail)
+                    self.status_var.set(f"Live: {step} - {detail[:60]}")
+        finally:
+            self.root.after(250, self._poll_activity_log)
+
+    def _on_model_changed(self, _event: Any = None) -> None:
+        selected = self.model_var.get().strip()
+        if selected:
+            self.session.model = selected
+            self.status_var.set(f"Active model: {selected}")
+
+    def _append_transcript(self, speaker: str, text: str) -> None:
+        def _insert() -> None:
+            self.transcript.configure(state=tk.NORMAL)
+            self.transcript.insert(tk.END, f"[{speaker}]\n{text.strip()}\n\n")
+            self.transcript.see(tk.END)
+            self.transcript.configure(state=tk.DISABLED)
+
+        if threading.current_thread() is threading.main_thread():
+            _insert()
+        else:
+            self.root.after(0, _insert)
+
+    def _set_busy(self, busy: bool, status: str) -> None:
+        def _update() -> None:
+            self._busy = busy
+            self.send_button.configure(state=tk.DISABLED if busy else tk.NORMAL)
+            self.status_var.set(status)
+
+        if threading.current_thread() is threading.main_thread():
+            _update()
+        else:
+            self.root.after(0, _update)
+
+    def _confirm_mutating_tool(
+        self, tool_name: str, arguments: dict[str, Any]
+    ) -> bool:
+        if not self.confirm_edits_var.get():
+            return True
+
+        decision = {"approved": False}
+        done = threading.Event()
+        preview = format_tool_preview(tool_name, arguments)
+
+        def _ask() -> None:
+            try:
+                decision["approved"] = bool(
+                    messagebox.askyesno(
+                        "Confirm KiCad Tool Execution",
+                        f"{preview}\n\nProceed?",
+                        parent=self.root,
+                    )
+                )
+            finally:
+                done.set()
+
+        self.root.after(0, _ask)
+        done.wait()
+        return decision["approved"]
+
+    def _refresh_models(self, async_run: bool = False) -> None:
+        def _fetch() -> None:
+            try:
+                models = list_ollama_models(host=self.host)
+                names = [str(item["name"]) for item in models if item.get("name")]
+            except Exception as exc:
+                self.root.after(
+                    0, lambda: self.status_var.set(f"Ollama unavailable: {exc}")
+                )
+                return
+
+            def _apply() -> None:
+                self.model_combo["values"] = names
+                if names and self.model_var.get() not in names:
+                    self.model_var.set(names[0])
+                    self.session.model = names[0]
+                self.status_var.set(
+                    f"Connected to {self.host} ({len(names)} local models)"
+                )
+
+            self.root.after(0, _apply)
+
+        if async_run:
+            threading.Thread(target=_fetch, daemon=True).start()
+        else:
+            _fetch()
+
+    def _clear_chat(self) -> None:
+        self.session.reset()
+        self.transcript.configure(state=tk.NORMAL)
+        self.transcript.delete("1.0", tk.END)
+        self.transcript.configure(state=tk.DISABLED)
+        self._append_transcript("System", "Conversation cleared.")
+
+    def _run_project_check(self, tool_name: str) -> None:
+        project = self.project_var.get().strip()
+        if not project:
+            messagebox.showinfo(
+                "Project Required",
+                "Enter an active project name before running ERC or DRC.",
+                parent=self.root,
+            )
+            return
+        self._run_quick_tool(tool_name, {"project_name": project})
+
+    def _run_quick_tool(self, tool_name: str, arguments: dict[str, Any]) -> None:
+        if self._busy:
+            return
+        self._set_busy(True, f"Running {tool_name}...")
+
+        def _worker() -> None:
+            try:
+                outcome = dispatch_tool_call(tool_name, arguments)
+                self._append_transcript(
+                    f"Tool:{tool_name}",
+                    json.dumps(outcome, indent=2, default=str),
+                )
+            finally:
+                self._set_busy(False, "Ready")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_send(self) -> None:
+        if self._busy:
+            return
+        prompt = self.input_entry.get().strip()
+        if not prompt:
+            return
+        self._on_model_changed()
+        self.input_entry.delete(0, tk.END)
+        project = self.project_var.get().strip()
+        effective_prompt = (
+            f"[Active KiCad project: {project}]\n{prompt}" if project else prompt
+        )
+        self._append_transcript("You", prompt)
+        self._set_busy(True, f"Thinking with {self.session.model}...")
+
+        def _worker() -> None:
+            try:
+                result = self.session.send(
+                    effective_prompt,
+                    on_tool_event=lambda event: self._append_transcript(
+                        f"Tool:{event['name']}",
+                        json.dumps(event["outcome"], indent=2, default=str),
+                    ),
+                )
+                self._append_transcript(
+                    f"Assistant ({result['model']})",
+                    result["reply"] or "(empty response)",
+                )
+                self._set_busy(False, f"Ready ({self.session.model})")
+            except Exception as exc:
+                self._append_transcript("Error", str(exc))
+                self._set_busy(False, "Error communicating with Ollama")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def run(self) -> None:
+        """Start the Tkinter event loop."""
+        self.root.mainloop()
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Launch the floating offline KiCad MCP assistant window."
+    )
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--host", default=DEFAULT_OLLAMA_HOST)
+    parser.add_argument("--workspace", help="Override KICAD_MCP_WORKSPACE.")
+    parser.add_argument("--project", default="", help="Initial active project name.")
+    args = parser.parse_args(argv)
+
+    window = KiCadAssistantWindow(
+        model=args.model,
+        host=args.host,
+        workspace=args.workspace,
+        project_name=args.project,
+    )
+    window.run()
+
+
+if __name__ == "__main__":
+    main()

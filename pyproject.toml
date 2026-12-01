@@ -11,10 +11,23 @@ requires-python = ">=3.10"
 dependencies = [
     "kicad-sch-api>=0.5.0,<1",
     "mcp>=1.0,<2",
+    "pypdf>=5,<7",
+]
+
+[project.optional-dependencies]
+training = [
+    "accelerate>=1.0,<2",
+    "bitsandbytes>=0.45,<1",
+    "datasets>=3.0,<5",
+    "peft>=0.13,<1",
+    "transformers>=4.45,<5",
 ]
 
 [project.scripts]
 kicad-mcp = "kicad_mcp.server:main"
+kicad-mcp-train = "kicad_mcp.training:main"
+kicad-mcp-chat = "kicad_mcp.ollama_chat:main"
+kicad-mcp-ui = "kicad_mcp.ui_panel:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

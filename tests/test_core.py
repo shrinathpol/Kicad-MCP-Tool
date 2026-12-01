@@ -37,6 +37,24 @@ class CoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             empty_board_text(10, 30)
 
+    def test_empty_board_supports_single_sided_and_multilayer_stacks(self):
+        single_sided = empty_board_text(copper_layers=1)
+        self.assertIn('(0 "F.Cu" signal)', single_sided)
+        self.assertIn('(31 "B.Cu" signal)', single_sided)
+        self.assertNotIn("In1.Cu", single_sided)
+
+        four_layer = empty_board_text(copper_layers=4)
+        self.assertIn('(1 "In1.Cu" signal)', four_layer)
+        self.assertIn('(2 "In2.Cu" signal)', four_layer)
+
+        thirty_two_layer = empty_board_text(copper_layers=32)
+        self.assertIn('(30 "In30.Cu" signal)', thirty_two_layer)
+
+        for invalid_count in (0, 3, 34, True):
+            with self.subTest(copper_layers=invalid_count):
+                with self.assertRaises(ValueError):
+                    empty_board_text(copper_layers=invalid_count)
+
     def test_compliance_review_requests_context_instead_of_assuming(self):
         result = compliance_questions()
         self.assertEqual(result["status"], "needs_user_input")

@@ -1,6 +1,16 @@
 __pycache__/
+.venv/
+.hf_cache/
+.model-download-tools/
+models/*
+!models/Modelfile.kicad-offline
 *.py[cod]
 *.egg-info/
 *.kicad_prl
 *.lck
 .history/
+*-drc.rpt
+projects/ui_panel_err.log
+projects/*/.kicad_mcp_activity.jsonl
+projects/STM32L0-ESP32-Breakout-Board-master/
+projects/ESP32-WROOM-Development-Board-main/
