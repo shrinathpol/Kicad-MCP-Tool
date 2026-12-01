@@ -1,0 +1,12 @@
+{
+  "servers": {
+    "kicad-mcp": {
+      "type": "stdio",
+      "command": "${workspaceFolder}/.venv/Scripts/kicad-mcp.exe",
+      "args": [],
+      "env": {
+        "KICAD_MCP_WORKSPACE": "${workspaceFolder}/projects"
+      }
+    }
+  }
+}
