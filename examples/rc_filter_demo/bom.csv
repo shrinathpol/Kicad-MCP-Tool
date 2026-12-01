@@ -1,0 +1,3 @@
+﻿Reference,Value,Library ID,Footprint
+C1,100nF,Device:C,Capacitor_SMD:C_0805_2012Metric
+R1,10k,Device:R,Resistor_SMD:R_0805_2012Metric

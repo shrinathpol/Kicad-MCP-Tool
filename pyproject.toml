@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kicad-mcp"
+version = "0.1.0"
+description = "Provider-neutral MCP tools for creating and checking KiCad designs"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "kicad-sch-api>=0.5.0,<1",
+    "mcp>=1.0,<2",
+]
+
+[project.scripts]
+kicad-mcp = "kicad_mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
