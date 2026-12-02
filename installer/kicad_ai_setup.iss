@@ -1,5 +1,5 @@
 #define MyAppName "KiCad AI Assistant"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.2.1"
 #define MyAppPublisher "KiCad MCP Tool"
 #define MyAppURL "https://github.com/shrinathpol/Kicad-MCP-Tool"
 #define MyAppExeName "KiCad-AI-Assistant.exe"
@@ -16,6 +16,7 @@ DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 OutputDir=..\dist\installer
 OutputBaseFilename=KiCad-AI-Assistant-Setup-{#MyAppVersion}
+SetupIconFile=kicad_ai_icon.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

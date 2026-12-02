@@ -32,6 +32,12 @@ jobs:
         shell: pwsh
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
+          $p = Start-Process -FilePath "dist\KiCad-AI-Assistant\KiCad-AI-Assistant.exe" -ArgumentList "--expanded" -PassThru
+          Start-Sleep -Seconds 4
+          if ($p.HasExited) {
+            throw "Smoke test failed: KiCad-AI-Assistant.exe exited prematurely with code $($p.ExitCode)"
+          }
+          Stop-Process -Id $p.Id -Force
 
       - name: Publish GitHub Release with Setup.exe
         uses: softprops/action-gh-release@v2
@@ -43,7 +49,7 @@ jobs:
             ## KiCad AI Assistant — Windows Installer (${{ github.ref_name }})
 
             ### Easy Installation
-            1. Download **`KiCad-AI-Assistant-Setup-0.2.0.exe`** below and run it.
+            1. Download **`KiCad-AI-Assistant-Setup-*.exe`** below and run it.
             2. Follow the setup wizard (no admin rights required — installs per-user).
             3. Double-click **`KiCad 10 + AI Assistant`** on your Desktop to launch KiCad 10 with the floating **`KiCad AI`** bubble.
 

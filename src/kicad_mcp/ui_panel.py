@@ -199,7 +199,8 @@ class KiCadAssistantWindow:
         self._saw_kicad = False
         self._kicad_visible = not watch_kicad
         self.root = tk.Tk()
-        self.root.title("KiCad MCP Assistant")
+        self.root.title("KiCad AI Assistant")
+        self._apply_window_icon()
         self._panel_w = 580
         self._panel_h = 680
         self._bubble_size = 72
@@ -265,6 +266,20 @@ class KiCadAssistantWindow:
         else:
             self.show_panel()
         self.root.after(250, self._poll_activity_log)
+
+    def _apply_window_icon(self) -> None:
+        meipass = getattr(sys, "_MEIPASS", None)
+        candidates = []
+        if meipass:
+            candidates.append(Path(meipass) / "installer" / "kicad_ai_icon.ico")
+        candidates.append(Path(__file__).resolve().parents[2] / "installer" / "kicad_ai_icon.ico")
+        for ico in candidates:
+            if ico.is_file():
+                try:
+                    self.root.iconbitmap(default=str(ico))
+                    return
+                except tk.TclError:
+                    pass
 
     def _apply_dark_theme(self) -> None:
         style = ttk.Style(self.root)

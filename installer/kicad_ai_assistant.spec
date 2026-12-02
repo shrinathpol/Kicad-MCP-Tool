@@ -8,6 +8,7 @@ datas = [
     (str(ROOT / "profiles"), "profiles"),
     (str(ROOT / "models" / "Modelfile.kicad-offline"), "models"),
     (str(ROOT / "kicad_plugin"), "kicad_plugin"),
+    (str(ROOT / "installer" / "kicad_ai_icon.ico"), "installer"),
 ]
 datas += collect_data_files("pypdfium2_raw")
 datas += collect_data_files("kipy")
@@ -18,7 +19,8 @@ hiddenimports = (
     + collect_submodules("pynng")
     + collect_submodules("kicad_sch_api")
     + collect_submodules("mcp", filter=lambda name: not name.startswith("mcp.cli"))
-    + ["pypdfium2", "PIL.Image", "pydantic", "networkx", "anyio._backends._asyncio"]
+    + collect_submodules("networkx")
+    + ["pypdfium2", "PIL.Image", "pydantic", "anyio._backends._asyncio"]
 )
 
 # Exclude heavy optional ML/training packages so the installer stays compact (~40-60 MB)
@@ -60,6 +62,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="KiCad-AI-Assistant",
+    icon=str(ROOT / "installer" / "kicad_ai_icon.ico"),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
