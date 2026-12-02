@@ -39,6 +39,13 @@ from .library_engine import (
     generate_ipc7351_footprint as _generate_ipc7351_footprint,
     generate_kicad_symbol as _generate_kicad_symbol,
 )
+from .verification_engine import (
+    audit_power_and_thermal as _audit_power_and_thermal,
+    create_hierarchical_sheet as _create_hierarchical_sheet,
+    export_spice_netlist as _export_spice_netlist,
+    inspect_visual_layout as _inspect_visual_layout,
+    run_spice_sim as _run_spice_sim,
+)
 
 
 mcp = FastMCP(
@@ -2068,6 +2075,70 @@ def generate_ipc7351_footprint(
             "step_model_path": step_model_path,
         },
     )
+
+
+@mcp.tool()
+def export_spice_netlist(project_name: str) -> dict[str, object]:
+    """Export the project schematic to a SPICE (.cir) netlist via kicad-cli."""
+    return _export_spice_netlist(project_name=project_name)
+
+
+@mcp.tool()
+def run_spice_sim(
+    netlist_text: str,
+    analysis: str = "op",
+) -> dict[str, object]:
+    """Run an offline ngspice batch simulation (.op, .ac, or .tran) via KiCad 10's bundled ngspice."""
+    return _run_spice_sim(netlist_text=netlist_text, analysis=analysis)
+
+
+@mcp.tool()
+def audit_power_and_thermal(
+    project_name: str,
+    net_current_map_a: dict[str, float],
+    copper_oz: float = 1.0,
+    max_temp_rise_c: float = 10.0,
+) -> dict[str, object]:
+    """Audit PCB power tracks and vias against IPC-2221 current capacity and DC voltage drop."""
+    return _audit_power_and_thermal(
+        project_name=project_name,
+        net_current_map_a=net_current_map_a,
+        copper_oz=copper_oz,
+        max_temp_rise_c=max_temp_rise_c,
+    )
+
+
+@mcp.tool()
+def create_hierarchical_sheet(
+    project_name: str,
+    sheet_name: str,
+    filename: str,
+    x_mm: float = 50.8,
+    y_mm: float = 50.8,
+    width_mm: float = 35.56,
+    height_mm: float = 25.4,
+    pins: list[dict[str, str]] | None = None,
+) -> dict[str, object]:
+    """Create a KiCad 10 hierarchical sub-sheet with matching hierarchical labels and insert it into the root schematic."""
+    return _create_hierarchical_sheet(
+        project_name=project_name,
+        sheet_name=sheet_name,
+        filename=filename,
+        x_mm=x_mm,
+        y_mm=y_mm,
+        width_mm=width_mm,
+        height_mm=height_mm,
+        pins=pins,
+    )
+
+
+@mcp.tool()
+def inspect_visual_layout(
+    project_name: str,
+    target: str = "schematic",
+) -> dict[str, object]:
+    """Export schematic or PCB SVG via kicad-cli and run deterministic visual clarity checks."""
+    return _inspect_visual_layout(project_name=project_name, target=target)
 
 
 def main() -> None:

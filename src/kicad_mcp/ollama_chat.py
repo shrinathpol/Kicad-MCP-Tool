@@ -33,6 +33,7 @@ MUTATING_TOOLS: frozenset[str] = frozenset(
         "mark_pin_no_connect",
         "label_component_pin",
         "add_net_label",
+        "create_hierarchical_sheet",
         "auto_fix_schematic",
         "auto_size_board_outline",
         "export_bom",
