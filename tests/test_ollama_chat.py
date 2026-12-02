@@ -152,7 +152,7 @@ class OllamaChatTests(unittest.TestCase):
         )
         self.assertEqual(
             classify_phase("Export Gerber manufacturing files and BOM"),
-            "verify",
+            "export",
         )
         # Short follow-up stays in current phase
         self.assertEqual(

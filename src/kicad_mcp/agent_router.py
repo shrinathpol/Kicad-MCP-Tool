@@ -4,8 +4,8 @@ from dataclasses import dataclass
 import re
 from typing import Literal
 
-PhaseName = Literal["architect", "schematic", "layout", "verify"]
-PhaseMode = Literal["auto", "architect", "schematic", "layout", "verify", "all"]
+PhaseName = Literal["architect", "schematic", "layout", "verify", "repair", "export"]
+PhaseMode = Literal["auto", "architect", "schematic", "layout", "verify", "repair", "export", "all"]
 
 VALID_PHASE_MODES: tuple[str, ...] = (
     "auto",
@@ -13,6 +13,8 @@ VALID_PHASE_MODES: tuple[str, ...] = (
     "schematic",
     "layout",
     "verify",
+    "repair",
+    "export",
     "all",
 )
 
@@ -126,34 +128,73 @@ PHASE_SPECS: dict[PhaseName, AgentPhaseSpec] = {
     ),
     "verify": AgentPhaseSpec(
         name="verify",
-        label="DFM & Sign-Off",
+        label="Verify & Sim",
         tools=frozenset(
             {
                 "get_kicad_status",
                 "check_schematic_rules",
                 "run_erc",
                 "run_drc",
+                "export_spice_netlist",
+                "run_spice_sim",
                 "audit_power_and_thermal",
                 "inspect_visual_layout",
-                "run_spice_sim",
                 "review_compliance",
+            }
+        ),
+        instructions=(
+            "ACTIVE PHASE: VERIFY, SPICE SIM & THERMAL AUDIT.\n"
+            "Run check_schematic_rules, run_erc, run_drc, run_spice_sim, audit_power_and_thermal, "
+            "and inspect_visual_layout. Proactively flag High/Medium/Low electrical, thermal, EMI/RF, "
+            "and Li-ion safety gaps. Never claim ERC/DRC/SPICE constitutes regulatory certification."
+        ),
+    ),
+    "repair": AgentPhaseSpec(
+        name="repair",
+        label="Repair & Rollback",
+        tools=frozenset(
+            {
+                "auto_fix_schematic",
+                "check_schematic_rules",
+                "run_erc",
+                "run_drc",
+                "create_checkpoint",
+                "rollback_checkpoint",
+                "get_session_diff",
+            }
+        ),
+        instructions=(
+            "ACTIVE PHASE: REPAIR & SAFE ROLLBACK.\n"
+            "Create a checkpoint before risky repairs, run auto_fix_schematic, verify with "
+            "check_schematic_rules and run_erc/run_drc (max 3 repair attempts before escalating to human), "
+            "and use rollback_checkpoint if a repair regresses the design."
+        ),
+    ),
+    "export": AgentPhaseSpec(
+        name="export",
+        label="BOM & Export",
+        tools=frozenset(
+            {
                 "lookup_offline_part",
                 "lookup_live_bom_stock",
                 "export_bom",
                 "export_manufacturing_files",
+                "export_design_evidence_package",
+                "generate_contrastive_dpo_dataset",
+                "review_compliance",
             }
         ),
         instructions=(
-            "ACTIVE PHASE: DFM, COMPLIANCE & MANUFACTURING SIGN-OFF.\n"
-            "Run check_schematic_rules, run_erc, run_drc, and review_compliance before exporting BOM "
-            "or Gerber/drill/CPL manufacturing files. Proactively flag High/Medium/Low electrical, "
-            "thermal, EMI/RF, Li-ion safety, and manual copper-routing/heatsinking gaps for human review."
+            "ACTIVE PHASE: BOM, MANUFACTURING & DESIGN EVIDENCE EXPORT.\n"
+            "Use lookup_offline_part first (100% offline SQLite). Only call lookup_live_bom_stock when "
+            "explicitly requested and online connectors are enabled. Export BOM, Gerbers/Drills, and "
+            "the Design Evidence Package with human sign-off checklist."
         ),
     ),
 }
 
 _PHASE_KEYWORDS: dict[PhaseName, tuple[tuple[str, int], ...]] = {
-    "verify": (
+    "export": (
         ("gerber", 4),
         ("drill", 3),
         ("manufacturing", 4),
@@ -162,14 +203,36 @@ _PHASE_KEYWORDS: dict[PhaseName, tuple[tuple[str, int], ...]] = {
         ("export_bom", 5),
         ("bill of materials", 4),
         ("bom", 3),
+        ("evidence package", 5),
+        ("export_design_evidence", 5),
+        ("cpl", 3),
+        ("pick and place", 3),
+        ("lcsc", 3),
+        ("mouser", 3),
+        ("digikey", 3),
+    ),
+    "repair": (
+        ("rollback", 5),
+        ("undo", 4),
+        ("checkpoint", 4),
+        ("session diff", 4),
+        ("repair", 4),
+        ("auto_fix", 4),
+    ),
+    "verify": (
+        ("spice", 4),
+        ("ngspice", 5),
+        ("simulate", 4),
+        ("simulation", 4),
+        ("thermal", 4),
+        ("ipc-2221", 5),
+        ("power audit", 4),
+        ("visual", 4),
         ("sign-off", 4),
         ("signoff", 4),
         ("dfm", 3),
-        ("production", 2),
-        ("cpl", 3),
-        ("pick and place", 3),
         ("final check", 3),
-        ("audit", 2),
+        ("audit", 3),
     ),
     "layout": (
         ("pcb", 3),
@@ -260,7 +323,7 @@ _PHASE_KEYWORDS: dict[PhaseName, tuple[tuple[str, int], ...]] = {
     ),
 }
 
-_PHASE_PRIORITY: tuple[PhaseName, ...] = ("verify", "layout", "schematic", "architect")
+_PHASE_PRIORITY: tuple[PhaseName, ...] = ("export", "repair", "verify", "layout", "schematic", "architect")
 
 
 def _score_phase(text: str, keywords: tuple[tuple[str, int], ...]) -> int:

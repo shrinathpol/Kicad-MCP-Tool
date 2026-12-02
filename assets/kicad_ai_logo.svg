@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00E5FF"/>
+      <stop offset="52%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#00E5FF" stop-opacity="0.28"/>
+      <stop offset="70%" stop-color="#10B981" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0B1018" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sparkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E0F7FF"/>
+      <stop offset="50%" stop-color="#00E5FF"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Deep Obsidian Circular Emblem -->
+  <circle cx="128" cy="128" r="118" fill="#0B1018" stroke="url(#ringGrad)" stroke-width="8"/>
+  <circle cx="128" cy="128" r="102" fill="url(#coreGlow)"/>
+
+  <!-- Differential-Pair PCB Traces sweeping into central spark -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 48 168 L 76 140 L 106 140" stroke="#00E5FF" stroke-width="6.5"/>
+    <path d="M 56 184 L 84 156 L 114 156" stroke="#10B981" stroke-width="6.5"/>
+    <path d="M 208 88 L 180 116 L 150 116" stroke="#00E5FF" stroke-width="6.5"/>
+    <path d="M 200 72 L 172 100 L 142 100" stroke="#10B981" stroke-width="6.5"/>
+    <path d="M 128 46 L 128 84" stroke="#F59E0B" stroke-width="5.5"/>
+    <path d="M 128 172 L 128 210" stroke="#F59E0B" stroke-width="5.5"/>
+  </g>
+
+  <!-- 3 Crisp Copper-Gold Via / Solder-Pad Rings -->
+  <g fill="#0B1018" stroke="#F59E0B" stroke-width="5.5">
+    <circle cx="48" cy="168" r="9.5"/>
+    <circle cx="208" cy="88" r="9.5"/>
+    <circle cx="128" cy="46" r="9.5"/>
+  </g>
+  <g fill="#F59E0B">
+    <circle cx="128" cy="210" r="6"/>
+  </g>
+
+  <!-- 4-Point AI Spark Core -->
+  <path d="M 128 82 C 132 110, 146 124, 174 128 C 146 132, 132 146, 128 174 C 124 146, 110 132, 82 128 C 110 124, 124 110, 128 82 Z"
+        fill="url(#sparkGrad)"/>
+  <circle cx="128" cy="128" r="10" fill="#0B1018" stroke="#E0F7FF" stroke-width="3.5"/>
+</svg>

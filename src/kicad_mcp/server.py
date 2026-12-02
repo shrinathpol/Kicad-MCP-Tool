@@ -41,6 +41,14 @@ from .library_engine import (
 )
 from .bom_offline import lookup_offline_part as _lookup_offline_part
 from .bom_online import lookup_live_bom_stock as _lookup_live_bom_stock
+from .evidence_package import (
+    export_design_evidence_package as _export_design_evidence_package,
+)
+from .session_store import (
+    create_checkpoint as _create_checkpoint,
+    get_session_diff as _get_session_diff,
+    rollback_checkpoint as _rollback_checkpoint,
+)
 from .dpo_pipeline import (
     generate_contrastive_dpo_dataset as _generate_contrastive_dpo_dataset,
 )
@@ -2207,6 +2215,48 @@ def generate_contrastive_dpo_dataset(
 ) -> dict[str, object]:
     """Generate compiler-verified contrastive ERC/DRC DPO (prompt, chosen, rejected) JSONL pairs."""
     return _generate_contrastive_dpo_dataset(output_path=output_path)
+
+
+@mcp.tool()
+def create_checkpoint(project_name: str, label: str = "manual") -> dict[str, object]:
+    """Snapshot tracked KiCad project files into the SQLite session journal with SHA-256 digests."""
+    return _create_checkpoint(project_name=project_name, label=label)
+
+
+@mcp.tool()
+def rollback_checkpoint(
+    project_name: str, checkpoint_id: str | None = None
+) -> dict[str, object]:
+    """Restore byte-identical pre-state KiCad project files from a SQLite session checkpoint."""
+    return _rollback_checkpoint(project_name=project_name, checkpoint_id=checkpoint_id)
+
+
+@mcp.tool()
+def get_session_diff(
+    project_name: str, checkpoint_id: str | None = None
+) -> dict[str, object]:
+    """Compare current KiCad project files against a stored session checkpoint."""
+    return _get_session_diff(project_name=project_name, checkpoint_id=checkpoint_id)
+
+
+@mcp.tool()
+def export_design_evidence_package(project_name: str) -> dict[str, object]:
+    """Export EVIDENCE_MANIFEST.json (SHA-256 digests + ERC/DRC status) and HUMAN_SIGNOFF_CHECKLIST.md."""
+    erc_res = None
+    drc_res = None
+    try:
+        erc_res = run_erc(project_name)
+    except Exception:
+        pass
+    try:
+        drc_res = run_drc(project_name)
+    except Exception:
+        pass
+    return _export_design_evidence_package(
+        project_name=project_name,
+        erc_result=erc_res,
+        drc_result=drc_res,
+    )
 
 
 def main() -> None:

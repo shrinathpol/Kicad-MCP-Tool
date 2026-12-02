@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+# Enforce strict offline-first environment at process startup
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+from PySide6.QtCore import QTimer
+
+from .ui.drawer_window import KiCadAIApp
+from .ui_panel import _acquire_single_instance, is_kicad_running
+
+_KICAD_EXES = (
+    Path(r"C:\Program Files\KiCad\10.0\bin\kicad.exe"),
+    Path(r"C:\Program Files\KiCad\9.0\bin\kicad.exe"),
+)
+
+
+def _find_kicad_exe() -> Path | None:
+    for cand in _KICAD_EXES:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="KiCadAI — Standalone PySide6 glassmorphic AI assistant for KiCad 10."
+    )
+    parser.add_argument("--workspace", help="Override KICAD_MCP_WORKSPACE.")
+    parser.add_argument("--gguf", help="Optional local .gguf model path for in-process llama.cpp.")
+    parser.add_argument("--expanded", action="store_true", help="Open directly into the glassmorphic side drawer.")
+    parser.add_argument("--no-kicad", action="store_true", help="Do not auto-launch KiCad 10.")
+    parser.add_argument(
+        "--exit-on-kicad-close",
+        action="store_true",
+        help="Automatically release VRAM and exit when KiCad closes.",
+    )
+    args = parser.parse_args(argv)
+
+    if not _acquire_single_instance():
+        return 0
+
+    if not args.no_kicad and not is_kicad_running():
+        kicad = _find_kicad_exe()
+        if kicad is not None:
+            subprocess.Popen([str(kicad)], cwd=str(kicad.parent))
+
+    app = KiCadAIApp(
+        workspace=args.workspace,
+        start_expanded=bool(args.expanded),
+        gguf_path=args.gguf,
+    )
+
+    if args.exit_on_kicad_close:
+        saw_kicad = {"seen": is_kicad_running()}
+
+        def _watch() -> None:
+            running = is_kicad_running()
+            if running:
+                saw_kicad["seen"] = True
+            elif saw_kicad["seen"]:
+                app.shutdown()
+
+        timer = QTimer()
+        timer.timeout.connect(_watch)
+        timer.start(2500)
+        app._kicad_watch_timer = timer  # type: ignore[attr-defined]
+
+    return app.run()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
