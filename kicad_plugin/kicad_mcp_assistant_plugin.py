@@ -111,3 +111,7 @@ if pcbnew is not None:  # pragma: no cover - KiCad GUI entry point
             launch_assistant(board_path=board_path)
 
     KiCadMCPAssistantPlugin().register()
+    try:
+        launch_assistant()
+    except Exception:
+        pass

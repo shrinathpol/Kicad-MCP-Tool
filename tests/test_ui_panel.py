@@ -4,8 +4,10 @@ import unittest
 from pathlib import Path
 
 from kicad_mcp.ui_panel import (
+    compute_dock_geometry,
     format_tool_preview,
     is_mutating_tool,
+    parse_kicad_running_from_tasklist,
     read_activity_events,
 )
 
@@ -77,6 +79,23 @@ class UiPanelTests(unittest.TestCase):
             events, offset = read_activity_events(log_file, offset)
             self.assertEqual(len(events), 1)
             self.assertEqual(events[0]["step"], "run_erc")
+
+    def test_compute_dock_geometry_docks_bottom_right(self):
+        self.assertEqual(
+            compute_dock_geometry(1920, 1080, 68, 68, margin_x=28, margin_y=96),
+            "68x68+1824+916",
+        )
+
+    def test_parse_kicad_running_from_tasklist_detects_kicad_processes(self):
+        self.assertTrue(
+            parse_kicad_running_from_tasklist('"eeschema.exe","1234","Console","1","50,000 K"')
+        )
+        self.assertTrue(
+            parse_kicad_running_from_tasklist('"pcbnew.exe","5678","Console","1","80,000 K"')
+        )
+        self.assertFalse(
+            parse_kicad_running_from_tasklist('"notepad.exe","9999","Console","1","10,000 K"')
+        )
 
 
 if __name__ == "__main__":

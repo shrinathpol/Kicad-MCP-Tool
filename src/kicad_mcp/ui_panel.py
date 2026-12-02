@@ -3,6 +3,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
+import sys
+import tempfile
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -63,8 +66,86 @@ def read_activity_events(
     return events, new_offset
 
 
+_KICAD_PROCESS_NAMES = ("kicad.exe", "eeschema.exe", "pcbnew.exe")
+_PID_FILE = Path(tempfile.gettempdir()) / "kicad_mcp_ui.pid"
+
+
+def parse_kicad_running_from_tasklist(output: str) -> bool:
+    """Return True if tasklist output contains any KiCad GUI process."""
+    lowered = output.lower()
+    return any(proc in lowered for proc in _KICAD_PROCESS_NAMES)
+
+
+def is_kicad_running() -> bool:
+    """Check whether KiCad (kicad, eeschema, or pcbnew) is currently running."""
+    if sys.platform != "win32":
+        return True
+    try:
+        completed = subprocess.run(
+            ["tasklist", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return parse_kicad_running_from_tasklist(completed.stdout)
+    except Exception:
+        return True
+
+
+def _is_pid_running(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        try:
+            completed = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            return f'"{pid}"' in completed.stdout
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _acquire_single_instance() -> bool:
+    if _PID_FILE.is_file():
+        try:
+            existing = int(_PID_FILE.read_text(encoding="utf-8").strip())
+            if existing != os.getpid() and _is_pid_running(existing):
+                return False
+        except (ValueError, OSError):
+            pass
+    try:
+        _PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+    return True
+
+
+def compute_dock_geometry(
+    screen_w: int,
+    screen_h: int,
+    width: int,
+    height: int,
+    margin_x: int = 24,
+    margin_y: int = 80,
+) -> str:
+    """Return a Tk geometry string docked cleanly near the bottom-right corner."""
+    x = max(0, int(screen_w) - int(width) - int(margin_x))
+    y = max(24, int(screen_h) - int(height) - int(margin_y))
+    return f"{int(width)}x{int(height)}+{x}+{y}"
+
+
 class KiCadAssistantWindow:
-    """Floating always-on-top Tkinter assistant panel backed by local Ollama + MCP."""
+    """Floating always-on-top Tkinter assistant panel with mobile-style bubble icon."""
 
     def __init__(
         self,
@@ -72,14 +153,25 @@ class KiCadAssistantWindow:
         host: str = DEFAULT_OLLAMA_HOST,
         workspace: str | None = None,
         project_name: str = "",
+        start_minimized: bool = True,
+        watch_kicad: bool = False,
     ) -> None:
         if workspace:
             os.environ["KICAD_MCP_WORKSPACE"] = str(Path(workspace).expanduser().resolve())
 
         self.host = host
+        self._watch_kicad = watch_kicad
+        self._kicad_visible = not watch_kicad
         self.root = tk.Tk()
         self.root.title("KiCad MCP Assistant (Offline)")
-        self.root.geometry("540x680")
+        self._panel_w = 540
+        self._panel_h = 680
+        self._bubble_size = 68
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        self.root.geometry(
+            compute_dock_geometry(screen_w, screen_h, self._panel_w, self._panel_h)
+        )
         self.root.minsize(420, 480)
 
         self.always_on_top_var = tk.BooleanVar(value=True)
@@ -92,6 +184,8 @@ class KiCadAssistantWindow:
         self._busy = False
         self._activity_offset = 0
         self._last_activity_file: Path | None = None
+        self._drag_origin = (0, 0)
+        self._drag_moved = False
         self.session = OllamaChatSession(
             model=model,
             host=host,
@@ -99,8 +193,18 @@ class KiCadAssistantWindow:
         )
 
         self._build_ui()
+        self._build_bubble()
         self._apply_topmost()
+        self.root.protocol("WM_DELETE_WINDOW", self.hide_to_bubble)
         self._refresh_models(async_run=True)
+        if watch_kicad:
+            self.root.withdraw()
+            self.bubble.withdraw()
+            self.root.after(400, self._poll_kicad_process)
+        elif start_minimized:
+            self.hide_to_bubble()
+        else:
+            self.show_panel()
         self.root.after(250, self._poll_activity_log)
 
     def _build_ui(self) -> None:
@@ -165,7 +269,22 @@ class KiCadAssistantWindow:
         ).pack(side=tk.LEFT, padx=(0, 4))
         ttk.Button(
             action_frame,
-            text="Clear Chat",
+            text="Auto-Fix",
+            command=lambda: self._run_project_check("auto_fix_schematic"),
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(
+            action_frame,
+            text="Quit",
+            command=self.quit_app,
+        ).pack(side=tk.RIGHT, padx=(4, 0))
+        ttk.Button(
+            action_frame,
+            text="Hide Bubble",
+            command=self.hide_to_bubble,
+        ).pack(side=tk.RIGHT, padx=(4, 0))
+        ttk.Button(
+            action_frame,
+            text="Clear",
             command=self._clear_chat,
         ).pack(side=tk.RIGHT)
 
@@ -199,6 +318,122 @@ class KiCadAssistantWindow:
             "Offline KiCad MCP assistant ready. File edits require confirmation when "
             "'Confirm edits' is checked. Save/reload in KiCad after disk changes.",
         )
+
+    def _build_bubble(self) -> None:
+        self.bubble = tk.Toplevel(self.root)
+        self.bubble.overrideredirect(True)
+        self.bubble.attributes("-topmost", True)
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        self.bubble.geometry(
+            compute_dock_geometry(
+                screen_w,
+                screen_h,
+                self._bubble_size,
+                self._bubble_size,
+                margin_x=28,
+                margin_y=96,
+            )
+        )
+        bg_key = "#010203"
+        self.bubble.configure(bg=bg_key)
+        try:
+            self.bubble.attributes("-transparentcolor", bg_key)
+        except tk.TclError:
+            pass
+
+        canvas = tk.Canvas(
+            self.bubble,
+            width=self._bubble_size,
+            height=self._bubble_size,
+            bg=bg_key,
+            highlightthickness=0,
+            cursor="hand2",
+        )
+        canvas.pack(fill=tk.BOTH, expand=True)
+        pad = 4
+        canvas.create_oval(
+            pad,
+            pad,
+            self._bubble_size - pad,
+            self._bubble_size - pad,
+            fill="#0f4c81",
+            outline="#38bdf8",
+            width=3,
+        )
+        canvas.create_text(
+            self._bubble_size // 2,
+            self._bubble_size // 2,
+            text="KiCad\nAI",
+            fill="#ffffff",
+            font=("Segoe UI", 10, "bold"),
+            justify=tk.CENTER,
+        )
+        canvas.bind("<ButtonPress-1>", self._on_bubble_press)
+        canvas.bind("<B1-Motion>", self._on_bubble_drag)
+        canvas.bind("<ButtonRelease-1>", self._on_bubble_release)
+        canvas.bind("<Button-3>", lambda _e: self.quit_app())
+
+    def _on_bubble_press(self, event: Any) -> None:
+        self._drag_origin = (event.x_root, event.y_root)
+        self._drag_moved = False
+        self._bubble_start = (self.bubble.winfo_x(), self.bubble.winfo_y())
+
+    def _on_bubble_drag(self, event: Any) -> None:
+        dx = event.x_root - self._drag_origin[0]
+        dy = event.y_root - self._drag_origin[1]
+        if abs(dx) >= 5 or abs(dy) >= 5:
+            self._drag_moved = True
+        new_x = self._bubble_start[0] + dx
+        new_y = self._bubble_start[1] + dy
+        self.bubble.geometry(f"+{new_x}+{new_y}")
+
+    def _on_bubble_release(self, _event: Any) -> None:
+        if not self._drag_moved:
+            self.show_panel()
+
+    def hide_to_bubble(self) -> None:
+        """Collapse the chat panel into the mobile-style floating bubble icon."""
+        self.root.withdraw()
+        self.bubble.deiconify()
+        self.bubble.attributes("-topmost", True)
+        self.bubble.lift()
+
+    def show_panel(self) -> None:
+        """Expand the floating chat panel from the bubble icon."""
+        self.bubble.withdraw()
+        self.root.deiconify()
+        self._apply_topmost()
+        self.root.lift()
+        self.root.focus_force()
+        self.input_entry.focus_set()
+
+    def _poll_kicad_process(self) -> None:
+        def _check() -> None:
+            running = is_kicad_running()
+
+            def _apply() -> None:
+                if running and not self._kicad_visible:
+                    self._kicad_visible = True
+                    self.hide_to_bubble()
+                elif not running and self._kicad_visible:
+                    self._kicad_visible = False
+                    self.root.withdraw()
+                    self.bubble.withdraw()
+                self.root.after(2000, self._poll_kicad_process)
+
+            self.root.after(0, _apply)
+
+        threading.Thread(target=_check, daemon=True).start()
+
+    def quit_app(self) -> None:
+        """Close both the floating bubble and chat panel."""
+        try:
+            if _PID_FILE.is_file() and _PID_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                _PID_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
+        self.root.destroy()
 
     def _apply_topmost(self) -> None:
         self.root.attributes("-topmost", bool(self.always_on_top_var.get()))
@@ -394,13 +629,28 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default=DEFAULT_OLLAMA_HOST)
     parser.add_argument("--workspace", help="Override KICAD_MCP_WORKSPACE.")
     parser.add_argument("--project", default="", help="Initial active project name.")
+    parser.add_argument(
+        "--expanded",
+        action="store_true",
+        help="Start with the full chat panel open instead of the floating bubble icon.",
+    )
+    parser.add_argument(
+        "--watch-kicad",
+        action="store_true",
+        help="Auto-show the floating bubble whenever KiCad is open and hide it when KiCad closes.",
+    )
     args = parser.parse_args(argv)
+
+    if not _acquire_single_instance():
+        return
 
     window = KiCadAssistantWindow(
         model=args.model,
         host=args.host,
         workspace=args.workspace,
         project_name=args.project,
+        start_minimized=not args.expanded,
+        watch_kicad=args.watch_kicad,
     )
     window.run()
 
