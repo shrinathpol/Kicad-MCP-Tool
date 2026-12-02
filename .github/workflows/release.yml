@@ -1,0 +1,55 @@
+name: Build & Publish Windows Installer Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create venv and install dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.venv\Scripts\python.exe -m pip install -e . pypdfium2 pillow pyinstaller
+
+      - name: Build KiCad-AI-Assistant.exe and Windows Setup Installer
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_installer.ps1
+
+      - name: Publish GitHub Release with Setup.exe
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          generate_release_notes: true
+          name: "KiCad AI Assistant ${{ github.ref_name }}"
+          body: |
+            ## KiCad AI Assistant — Windows Installer (${{ github.ref_name }})
+
+            ### Easy Installation
+            1. Download **`KiCad-AI-Assistant-Setup-0.2.0.exe`** below and run it.
+            2. Follow the setup wizard (no admin rights required — installs per-user).
+            3. Double-click **`KiCad 10 + AI Assistant`** on your Desktop to launch KiCad 10 with the floating **`KiCad AI`** bubble.
+
+            ### Highlights
+            - **48 KiCad 10 MCP tools** across schematic, PCB layout, live `kipy` IPC, IPC-7351B footprints, bundled `ngspice` sim, IPC-2221 power/thermal audit, and JLCPCB/PCBWay/Eurocircuits `.kicad_dru` rule-packs.
+            - **Offline-first by default** (`qwen3.5:2b` / `kicad-offline` via Ollama) with a 4-tab **Settings** panel for optional OpenAI, Gemini, Claude, OpenRouter, Groq, LM Studio, or Custom APIs.
+            - **Starts only when KiCad opens** and exits automatically when KiCad closes (zero Windows login background process).
+          files: |
+            dist/installer/KiCad-AI-Assistant-Setup-*.exe

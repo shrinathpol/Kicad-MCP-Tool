@@ -2,13 +2,19 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import sys
 from typing import Any
 
 from .core import project_path
 
 
 def profiles_directory() -> Path:
-    """Return the repository's versioned fabricator profiles directory."""
+    """Return the versioned fabricator profiles directory (source tree or PyInstaller bundle)."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass) / "profiles"
+        if bundled.is_dir():
+            return bundled
     return Path(__file__).resolve().parents[2] / "profiles"
 
 
