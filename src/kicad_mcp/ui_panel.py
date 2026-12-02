@@ -166,13 +166,9 @@ class KiCadAssistantWindow:
         self.root.title("KiCad MCP Assistant (Offline)")
         self._panel_w = 540
         self._panel_h = 680
-        self._bubble_size = 68
-        screen_w = self.root.winfo_screenwidth()
-        screen_h = self.root.winfo_screenheight()
-        self.root.geometry(
-            compute_dock_geometry(screen_w, screen_h, self._panel_w, self._panel_h)
-        )
-        self.root.minsize(420, 480)
+        self._bubble_size = 72
+        self._mode = "hidden"
+        self._bubble_pos: tuple[int, int] | None = None
 
         self.always_on_top_var = tk.BooleanVar(value=True)
         self.confirm_edits_var = tk.BooleanVar(value=True)
@@ -192,15 +188,28 @@ class KiCadAssistantWindow:
             confirm_mutating_tool=self._confirm_mutating_tool,
         )
 
+        self.panel_frame = ttk.Frame(self.root)
+        self.bubble_frame = tk.Frame(
+            self.root,
+            bg="#0f4c81",
+            highlightbackground="#38bdf8",
+            highlightcolor="#38bdf8",
+            highlightthickness=3,
+            cursor="hand2",
+        )
         self._build_ui()
         self._build_bubble()
         self._apply_topmost()
         self.root.protocol("WM_DELETE_WINDOW", self.hide_to_bubble)
         self._refresh_models(async_run=True)
         if watch_kicad:
-            self.root.withdraw()
-            self.bubble.withdraw()
-            self.root.after(400, self._poll_kicad_process)
+            if is_kicad_running():
+                self._kicad_visible = True
+                self.hide_to_bubble()
+            else:
+                self._kicad_visible = False
+                self.root.withdraw()
+            self.root.after(2000, self._poll_kicad_process)
         elif start_minimized:
             self.hide_to_bubble()
         else:
@@ -208,7 +217,7 @@ class KiCadAssistantWindow:
         self.root.after(250, self._poll_activity_log)
 
     def _build_ui(self) -> None:
-        top_frame = ttk.Frame(self.root, padding=8)
+        top_frame = ttk.Frame(self.panel_frame, padding=8)
         top_frame.pack(fill=tk.X)
 
         ttk.Label(top_frame, text="Model:").pack(side=tk.LEFT)
@@ -236,7 +245,7 @@ class KiCadAssistantWindow:
             variable=self.confirm_edits_var,
         ).pack(side=tk.LEFT)
 
-        proj_frame = ttk.Frame(self.root, padding=(8, 0, 8, 6))
+        proj_frame = ttk.Frame(self.panel_frame, padding=(8, 0, 8, 6))
         proj_frame.pack(fill=tk.X)
         ttk.Label(proj_frame, text="Workspace:").grid(row=0, column=0, sticky=tk.W)
         ttk.Entry(
@@ -250,7 +259,7 @@ class KiCadAssistantWindow:
         )
         proj_frame.columnconfigure(1, weight=1)
 
-        action_frame = ttk.Frame(self.root, padding=(8, 0, 8, 6))
+        action_frame = ttk.Frame(self.panel_frame, padding=(8, 0, 8, 6))
         action_frame.pack(fill=tk.X)
         ttk.Button(
             action_frame,
@@ -289,14 +298,14 @@ class KiCadAssistantWindow:
         ).pack(side=tk.RIGHT)
 
         self.transcript = scrolledtext.ScrolledText(
-            self.root,
+            self.panel_frame,
             wrap=tk.WORD,
             state=tk.DISABLED,
             font=("Consolas", 9),
         )
         self.transcript.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 6))
 
-        input_frame = ttk.Frame(self.root, padding=(8, 0, 8, 6))
+        input_frame = ttk.Frame(self.panel_frame, padding=(8, 0, 8, 6))
         input_frame.pack(fill=tk.X)
         self.input_entry = ttk.Entry(input_frame)
         self.input_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
@@ -305,7 +314,7 @@ class KiCadAssistantWindow:
         self.send_button.pack(side=tk.RIGHT)
 
         status_bar = ttk.Label(
-            self.root,
+            self.panel_frame,
             textvariable=self.status_var,
             relief=tk.SUNKEN,
             anchor=tk.W,
@@ -320,64 +329,26 @@ class KiCadAssistantWindow:
         )
 
     def _build_bubble(self) -> None:
-        self.bubble = tk.Toplevel(self.root)
-        self.bubble.overrideredirect(True)
-        self.bubble.attributes("-topmost", True)
-        screen_w = self.root.winfo_screenwidth()
-        screen_h = self.root.winfo_screenheight()
-        self.bubble.geometry(
-            compute_dock_geometry(
-                screen_w,
-                screen_h,
-                self._bubble_size,
-                self._bubble_size,
-                margin_x=28,
-                margin_y=96,
-            )
-        )
-        bg_key = "#010203"
-        self.bubble.configure(bg=bg_key)
-        try:
-            self.bubble.attributes("-transparentcolor", bg_key)
-        except tk.TclError:
-            pass
-
-        canvas = tk.Canvas(
-            self.bubble,
-            width=self._bubble_size,
-            height=self._bubble_size,
-            bg=bg_key,
-            highlightthickness=0,
+        label = tk.Label(
+            self.bubble_frame,
+            text="KiCad\nAI",
+            bg="#0f4c81",
+            fg="#ffffff",
+            font=("Segoe UI", 11, "bold"),
+            justify=tk.CENTER,
             cursor="hand2",
         )
-        canvas.pack(fill=tk.BOTH, expand=True)
-        pad = 4
-        canvas.create_oval(
-            pad,
-            pad,
-            self._bubble_size - pad,
-            self._bubble_size - pad,
-            fill="#0f4c81",
-            outline="#38bdf8",
-            width=3,
-        )
-        canvas.create_text(
-            self._bubble_size // 2,
-            self._bubble_size // 2,
-            text="KiCad\nAI",
-            fill="#ffffff",
-            font=("Segoe UI", 10, "bold"),
-            justify=tk.CENTER,
-        )
-        canvas.bind("<ButtonPress-1>", self._on_bubble_press)
-        canvas.bind("<B1-Motion>", self._on_bubble_drag)
-        canvas.bind("<ButtonRelease-1>", self._on_bubble_release)
-        canvas.bind("<Button-3>", lambda _e: self.quit_app())
+        label.pack(fill=tk.BOTH, expand=True)
+        for widget in (self.bubble_frame, label):
+            widget.bind("<ButtonPress-1>", self._on_bubble_press)
+            widget.bind("<B1-Motion>", self._on_bubble_drag)
+            widget.bind("<ButtonRelease-1>", self._on_bubble_release)
+            widget.bind("<Button-3>", lambda _e: self.quit_app())
 
     def _on_bubble_press(self, event: Any) -> None:
         self._drag_origin = (event.x_root, event.y_root)
         self._drag_moved = False
-        self._bubble_start = (self.bubble.winfo_x(), self.bubble.winfo_y())
+        self._bubble_start = (self.root.winfo_x(), self.root.winfo_y())
 
     def _on_bubble_drag(self, event: Any) -> None:
         dx = event.x_root - self._drag_origin[0]
@@ -386,7 +357,8 @@ class KiCadAssistantWindow:
             self._drag_moved = True
         new_x = self._bubble_start[0] + dx
         new_y = self._bubble_start[1] + dy
-        self.bubble.geometry(f"+{new_x}+{new_y}")
+        self._bubble_pos = (new_x, new_y)
+        self.root.geometry(f"{self._bubble_size}x{self._bubble_size}+{new_x}+{new_y}")
 
     def _on_bubble_release(self, _event: Any) -> None:
         if not self._drag_moved:
@@ -394,14 +366,47 @@ class KiCadAssistantWindow:
 
     def hide_to_bubble(self) -> None:
         """Collapse the chat panel into the mobile-style floating bubble icon."""
+        self._mode = "bubble"
         self.root.withdraw()
-        self.bubble.deiconify()
-        self.bubble.attributes("-topmost", True)
-        self.bubble.lift()
+        self.panel_frame.pack_forget()
+        self.bubble_frame.pack(fill=tk.BOTH, expand=True)
+        self.root.minsize(self._bubble_size, self._bubble_size)
+        self.root.overrideredirect(True)
+        if self._bubble_pos is not None:
+            bx, by = self._bubble_pos
+            geom = f"{self._bubble_size}x{self._bubble_size}+{bx}+{by}"
+        else:
+            geom = compute_dock_geometry(
+                self.root.winfo_screenwidth(),
+                self.root.winfo_screenheight(),
+                self._bubble_size,
+                self._bubble_size,
+                margin_x=36,
+                margin_y=110,
+            )
+        self.root.geometry(geom)
+        self.root.deiconify()
+        self.root.attributes("-topmost", True)
+        self.root.lift()
 
     def show_panel(self) -> None:
         """Expand the floating chat panel from the bubble icon."""
-        self.bubble.withdraw()
+        self._mode = "panel"
+        self.root.withdraw()
+        self.bubble_frame.pack_forget()
+        self.panel_frame.pack(fill=tk.BOTH, expand=True)
+        self.root.overrideredirect(False)
+        self.root.minsize(420, 480)
+        self.root.geometry(
+            compute_dock_geometry(
+                self.root.winfo_screenwidth(),
+                self.root.winfo_screenheight(),
+                self._panel_w,
+                self._panel_h,
+                margin_x=24,
+                margin_y=80,
+            )
+        )
         self.root.deiconify()
         self._apply_topmost()
         self.root.lift()
@@ -418,8 +423,8 @@ class KiCadAssistantWindow:
                     self.hide_to_bubble()
                 elif not running and self._kicad_visible:
                     self._kicad_visible = False
+                    self._mode = "hidden"
                     self.root.withdraw()
-                    self.bubble.withdraw()
                 self.root.after(2000, self._poll_kicad_process)
 
             self.root.after(0, _apply)
