@@ -250,3 +250,15 @@ Launch local Ollama chat or the floating assistant panel:
 kicad-mcp-chat --model qwen2.5:0.5b-instruct
 kicad-mcp-ui --model qwen2.5:0.5b-instruct
 ```
+
+
+---
+
+## Phases 1–7 Advanced Upgrade Summary (48 MCP Tools)
+- **Phase 1 (Model & Router):** Upgraded `kicad-offline` to `qwen3.5:2b` (2.7 GB) with 4 GB VRAM Ollama tuning (`scripts/tune_ollama_4gb.ps1`) and deterministic tool-filtered 4-phase routing (`src/kicad_mcp/agent_router.py`).
+- **Multi-API Settings Panel:** Added 4-tab Settings dialog (`src/kicad_mcp/settings.py`, `src/kicad_mcp/settings_dialog.py`) stored outside git in `%APPDATA%\kicad-mcp\settings.json`, supporting Ollama, OpenAI, Gemini, Anthropic, OpenRouter, Groq, LM Studio, unlimited Custom APIs, and BOM keys with strict offline-by-default guardrails.
+- **Phase 2 (`kipy` IPC Bridge):** Added singleton KiCad 10 IPC client (`src/kicad_mcp/ipc_bridge.py`) with `AS_BUSY` backoff, single-step Undo commits (`begin_commit`/`push_commit`/`drop_commit`), dual-mode fallback, and automatic live selection context injection in `ui_panel.py`.
+- **Phase 3 (Layout Engine):** Added `src/kicad_mcp/layout_engine.py` (`calculate_controlled_impedance`, `optimize_placement`, `add_copper_zone_and_stitching`, `run_local_autorouter`) + `scripts/install_freerouting.ps1` (`tools/freerouting-2.6.0.jar`).
+- **Phase 4 (Library Engine):** Added `src/kicad_mcp/library_engine.py` (`extract_datasheet_part_spec`, `generate_custom_symbol`, `generate_ipc7351_footprint`) with Pydantic pinout invariants, `BOTTOM_VIEW` anti-mirroring, 55–65% windowpane EP paste, and KLC checks.
+- **Phase 5 (Verification & VLM Critic):** Added `src/kicad_mcp/verification_engine.py` (`export_spice_netlist`, `run_spice_sim` via KiCad 10's bundled `ngspice.dll`, `audit_power_and_thermal` IPC-2221, `create_hierarchical_sheet`, `inspect_visual_layout` SVG + `pypdfium2` PNG + local `qwen3.5:2b` VLM critique).
+- **Phase 6–7 (Fab DFM, BOM & DPO):** Added `profiles/*.json` + `src/kicad_mcp/fab_profiles.py` (`.kicad_pro` + `.kicad_dru`), `src/kicad_mcp/bom_offline.py` (offline SQLite LCSC/JLCPCB), `src/kicad_mcp/bom_online.py` (strictly opt-in Mouser/DigiKey/Octopart), `src/kicad_mcp/dpo_pipeline.py`, and `scripts/export_lora_to_gguf.ps1`.

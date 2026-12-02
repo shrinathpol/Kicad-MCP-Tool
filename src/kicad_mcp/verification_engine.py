@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
@@ -9,6 +10,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 import uuid
 from typing import Any
 
@@ -507,14 +510,77 @@ def create_hierarchical_sheet(
 
 
 # ---------------------------------------------------------------------------
-# Visual Layout Critic (SVG Export + Deterministic Checks)
+# Visual Layout Critic (SVG + PDF->PNG Rasterizer + Local VLM Vision Critique)
 # ---------------------------------------------------------------------------
+
+def _render_pdf_to_pngs(pdf_path: Path, out_dir: Path, scale: float = 2.0, max_pages: int = 2) -> list[Path]:
+    """Render PDF pages to PNGs using pypdfium2 + Pillow (100% offline)."""
+    import pypdfium2 as pdfium  # local import so optional dependency never breaks startup
+
+    pngs: list[Path] = []
+    doc = pdfium.PdfDocument(str(pdf_path))
+    try:
+        for idx in range(min(len(doc), max(1, max_pages))):
+            page = doc[idx]
+            bitmap = page.render(scale=scale)
+            pil_img = bitmap.to_pil()
+            # Keep image within 1280px max edge for fast 4 GB VRAM VLM inference
+            pil_img.thumbnail((1280, 1280))
+            out_png = out_dir / f"{pdf_path.stem}_page{idx + 1}.png"
+            pil_img.save(str(out_png), format="PNG")
+            pngs.append(out_png)
+    finally:
+        doc.close()
+    return pngs
+
+
+def _query_local_vlm_critic(
+    png_path: Path,
+    target: str,
+    model: str = "qwen3.5:2b",
+    ollama_host: str = "http://127.0.0.1:11434",
+    timeout: float = 90.0,
+) -> dict[str, Any]:
+    """Send a rendered PNG to local Ollama VLM (localhost only) for visual layout critique."""
+    b64 = base64.b64encode(png_path.read_bytes()).decode("ascii")
+    prompt = (
+        f"You are a KiCad 10 visual PCB/schematic layout critic inspecting '{target}'. "
+        "Check strictly for: (1) overlapping Reference/Value text, (2) text crossing wires or pads, "
+        "(3) missing Pin 1 polarity dots/cathode markers, (4) cramped decoupling caps or dense clutter, "
+        "(5) silkscreen clipping board edges. Reply concisely with PASS or ISSUES followed by bullet points."
+    )
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt, "images": [b64]}],
+        "stream": False,
+        "think": False,
+        "options": {"num_ctx": 4096, "temperature": 0.1},
+    }
+    req = urllib.request.Request(
+        f"{ollama_host.rstrip('/')}/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    msg = data.get("message") or {}
+    return {
+        "model": model,
+        "image": str(png_path),
+        "critique": str(msg.get("content") or "").strip(),
+    }
+
 
 def inspect_visual_layout(
     project_name: str,
     target: str = "schematic",
+    *,
+    render_png: bool = False,
+    use_vlm: bool = False,
+    vlm_model: str = "qwen3.5:2b",
 ) -> dict[str, Any]:
-    """Export schematic or PCB SVG via kicad-cli and run deterministic visual clarity checks."""
+    """Export schematic/PCB SVG (+ optional PNG raster & local qwen3.5 VLM visual critique)."""
     proj_dir = project_path(project_name)
     norm_target = target.strip().lower()
     if norm_target not in {"schematic", "pcb_front", "pcb_back"}:
@@ -530,7 +596,9 @@ def inspect_visual_layout(
         src = proj_dir / f"{proj_dir.name}.kicad_sch"
         if not src.is_file():
             raise FileNotFoundError(f"Schematic not found: {src}")
-        cmd = [cli, "sch", "export", "svg", "-o", str(out_dir), str(src)]
+        svg_cmd = [cli, "sch", "export", "svg", "-o", str(out_dir), str(src)]
+        pdf_file = out_dir / f"{proj_dir.name}_schematic.pdf"
+        pdf_cmd = [cli, "sch", "export", "pdf", "-o", str(pdf_file), str(src)]
     else:
         src = proj_dir / f"{proj_dir.name}.kicad_pcb"
         if not src.is_file():
@@ -541,9 +609,11 @@ def inspect_visual_layout(
             else "B.Cu,B.SilkS,B.Fab,Edge.Cuts"
         )
         svg_file = out_dir / f"{proj_dir.name}_{norm_target}.svg"
-        cmd = [cli, "pcb", "export", "svg", "--layers", layers, "-o", str(svg_file), str(src)]
+        svg_cmd = [cli, "pcb", "export", "svg", "--layers", layers, "-o", str(svg_file), str(src)]
+        pdf_file = out_dir / f"{proj_dir.name}_{norm_target}.pdf"
+        pdf_cmd = [cli, "pcb", "export", "pdf", "--layers", layers, "-o", str(pdf_file), str(src)]
 
-    completed = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+    completed = subprocess.run(svg_cmd, capture_output=True, text=True, timeout=30, check=False)
     svgs = sorted(out_dir.glob("*.svg"))
     svg_summaries: list[dict[str, Any]] = []
     for svg in svgs:
@@ -557,11 +627,30 @@ def inspect_visual_layout(
             }
         )
 
+    png_files: list[str] = []
+    vlm_reviews: list[dict[str, Any]] = []
+    vlm_error = ""
+    if render_png or use_vlm:
+        pdf_res = subprocess.run(pdf_cmd, capture_output=True, text=True, timeout=30, check=False)
+        if pdf_res.returncode == 0 and pdf_file.is_file():
+            try:
+                rendered = _render_pdf_to_pngs(pdf_file, out_dir)
+                png_files = [str(p) for p in rendered]
+                if use_vlm and rendered:
+                    vlm_reviews.append(
+                        _query_local_vlm_critic(rendered[0], target=norm_target, model=vlm_model)
+                    )
+            except Exception as exc:
+                vlm_error = f"{type(exc).__name__}: {exc}"
+
     return {
         "ok": completed.returncode == 0 and len(svgs) > 0,
         "target": norm_target,
         "output_dir": str(out_dir),
         "svg_files": svg_summaries,
+        "png_files": png_files,
+        "vlm_reviews": vlm_reviews,
+        "vlm_error": vlm_error,
         "stderr": completed.stderr.strip(),
         "checklist": [
             "Check for overlapping Reference/Value silkscreen text",

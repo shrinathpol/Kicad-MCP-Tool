@@ -40,6 +40,7 @@ from .library_engine import (
     generate_kicad_symbol as _generate_kicad_symbol,
 )
 from .bom_offline import lookup_offline_part as _lookup_offline_part
+from .bom_online import lookup_live_bom_stock as _lookup_live_bom_stock
 from .dpo_pipeline import (
     generate_contrastive_dpo_dataset as _generate_contrastive_dpo_dataset,
 )
@@ -2144,9 +2145,18 @@ def create_hierarchical_sheet(
 def inspect_visual_layout(
     project_name: str,
     target: str = "schematic",
+    render_png: bool = False,
+    use_vlm: bool = False,
+    vlm_model: str = "qwen3.5:2b",
 ) -> dict[str, object]:
-    """Export schematic or PCB SVG via kicad-cli and run deterministic visual clarity checks."""
-    return _inspect_visual_layout(project_name=project_name, target=target)
+    """Export schematic/PCB SVG (+ optional PNG raster & local qwen3.5 VLM visual critique)."""
+    return _inspect_visual_layout(
+        project_name=project_name,
+        target=target,
+        render_png=render_png,
+        use_vlm=use_vlm,
+        vlm_model=vlm_model,
+    )
 
 
 @mcp.tool()
@@ -2174,6 +2184,20 @@ def lookup_offline_part(
         db_path=db_path,
         basic_only=basic_only,
         max_results=max_results,
+    )
+
+
+@mcp.tool()
+def lookup_live_bom_stock(
+    mpn: str,
+    manufacturer: str = "",
+    provider: str = "auto",
+) -> dict[str, object]:
+    """Opt-in live BOM stock/lifecycle lookup (Mouser/DigiKey/Octopart); blocked unless allow_online_apis is enabled."""
+    return _lookup_live_bom_stock(
+        mpn=mpn,
+        manufacturer=manufacturer,
+        provider=provider,
     )
 
 

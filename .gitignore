@@ -16,3 +16,5 @@ projects/ui_panel_err.log
 projects/*/.kicad_mcp_activity.jsonl
 projects/STM32L0-ESP32-Breakout-Board-master/
 projects/ESP32-WROOM-Development-Board-main/
+projects/*/visual_audit/
+tools/*.jar

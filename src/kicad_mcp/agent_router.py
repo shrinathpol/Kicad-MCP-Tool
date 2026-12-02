@@ -137,6 +137,8 @@ PHASE_SPECS: dict[PhaseName, AgentPhaseSpec] = {
                 "inspect_visual_layout",
                 "run_spice_sim",
                 "review_compliance",
+                "lookup_offline_part",
+                "lookup_live_bom_stock",
                 "export_bom",
                 "export_manufacturing_files",
             }

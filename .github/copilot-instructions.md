@@ -26,9 +26,16 @@ The trainer uses NVIDIA CUDA only; verify the NVIDIA device with `nvidia-smi` an
   ```
 
 ## 2. Architecture & Reference Documents
-- `src/kicad_mcp/server.py` — 26 MCP tools including `calculate_ohms_law`, `calculate_voltage_divider` (loaded/tolerance-aware), `calculate_led_series_resistor`, `calculate_rc_lowpass`, `auto_size_board_outline` (preliminary fit to placed footprints), `create_project`, `add_component` (100-mil grid snap + passive text placement), `connect_component_pins` (90° orthogonal default-width deduplicated wires), `attach_power_symbol` (BFS stacked-pin deduplication), `label_component_pin` (outward wire stubs + 180° left-facing labels), `check_schematic_rules`, `auto_fix_schematic`, `run_erc`, `run_drc`, `place_footprint` (supports arbitrary angles, including 45°), `set_board_constraints`, `export_bom`, `export_manufacturing_files`.
-- `src/kicad_mcp/ollama_chat.py` — Loopback-only Ollama bridge with `MUTATING_TOOLS` confirmation.
-- `src/kicad_mcp/ui_panel.py` & `kicad_plugin/kicad_mcp_assistant_plugin.py` — Floating UI panel + KiCad 10 `ActionPlugin`.
+- `src/kicad_mcp/server.py` — **48 MCP tools** across 7 phases:
+  - *Core & Calculators:* `get_kicad_status`, `calculate_ohms_law`, `calculate_voltage_divider`, `calculate_led_series_resistor`, `calculate_rc_lowpass`, `search_symbols`, `search_footprints`, `search_kicad_docs`, `search_project_documents`, `create_project`, `add_component`, `connect_component_pins`, `attach_power_symbol`, `mark_pin_no_connect`, `label_component_pin`, `add_net_label`, `check_schematic_rules`, `auto_fix_schematic`, `run_erc`, `set_board_constraints`, `auto_size_board_outline`, `place_footprint`, `run_drc`, `export_bom`, `export_manufacturing_files`, `review_compliance`.
+  - *Phase 2 (KiCad 10 IPC API `kipy`):* `get_kicad_ipc_status`, `get_live_selection`, `get_live_board_summary`, `refill_live_zones`, `move_footprint_live`.
+  - *Phase 3 (Layout, Impedance & Routing):* `calculate_controlled_impedance`, `optimize_placement`, `add_copper_zone_and_stitching`, `run_local_autorouter`.
+  - *Phase 4 (Datasheet & IPC-7351B Library Pipeline):* `extract_datasheet_part_spec`, `generate_custom_symbol`, `generate_ipc7351_footprint`.
+  - *Phase 5 (Verification & Visual Critic):* `export_spice_netlist`, `run_spice_sim` (KiCad 10 bundled `ngspice.dll`), `audit_power_and_thermal` (IPC-2221), `create_hierarchical_sheet`, `inspect_visual_layout` (SVG + `pypdfium2` PNG + local `qwen3.5:2b` VLM).
+  - *Phase 6–7 (Fab DFM, Offline/Opt-In BOM & DPO):* `list_fab_profiles`, `apply_fab_profile` (`.kicad_pro` + `.kicad_dru`), `lookup_offline_part` (SQLite), `lookup_live_bom_stock` (opt-in Mouser/DigiKey/Octopart), `generate_contrastive_dpo_dataset`.
+- `src/kicad_mcp/agent_router.py` & `src/kicad_mcp/ollama_chat.py` — Tool-filtered 4-phase router (`architect`, `schematic`, `layout`, `verify`, `auto`, `all`) running on **`qwen3.5:2b`** (`kicad-offline`, 4 GB VRAM tuned) plus opt-in OpenAI-compatible & Anthropic API backends.
+- `src/kicad_mcp/settings.py` & `src/kicad_mcp/settings_dialog.py` — Tabbed Settings panel (`AI & APIs`, `Custom APIs`, `BOM / Parts APIs`, `KiCad & VRAM`) persisted outside git in `%APPDATA%\kicad-mcp\settings.json`.
+- `src/kicad_mcp/ui_panel.py` & `kicad_plugin/kicad_mcp_assistant_plugin.py` — Floating mobile-style `KiCad AI` bubble with live KiCad 10 selection injection and `ActionPlugin`.
 - `src/kicad_mcp/training.py` — CUDA QLoRA trainer with opt-in bounded GitHub project discovery, held-out evaluation, 80% next-token target, and graceful Ctrl+C save. Automatically ingests verified records from `training-data/feedback`.
 - `MODEL_TRAINING.md` — NVIDIA setup, one-command training, reference discovery, failure-feedback format, and accuracy/stopping limitations.
 - Full engineering references in repo root:
