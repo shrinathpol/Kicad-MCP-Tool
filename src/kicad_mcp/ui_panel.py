@@ -9,7 +9,7 @@ import tempfile
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, scrolledtext, ttk
+from tkinter import filedialog, messagebox, scrolledtext, ttk
 from typing import Any
 
 from .agent_router import VALID_PHASE_MODES
@@ -31,6 +31,8 @@ from .settings import (
     save_settings,
 )
 from .settings_dialog import SettingsDialog
+from .setup_check import discover_projects
+from .setup_dialog import SetupWizardDialog
 
 
 def is_mutating_tool(tool_name: str) -> bool:
@@ -230,7 +232,8 @@ class KiCadAssistantWindow:
             provider_name=active_provider,
         )
 
-        self.panel_frame = ttk.Frame(self.root)
+        self.root.configure(bg="#0f172a")
+        self.panel_frame = tk.Frame(self.root, bg="#0f172a")
         self.bubble_frame = tk.Frame(
             self.root,
             bg="#0f4c81",
@@ -239,8 +242,12 @@ class KiCadAssistantWindow:
             highlightthickness=3,
             cursor="hand2",
         )
+        self._placeholder = "Ask KiCad AI anything... (e.g. 'Design a 5V USB-C ESP32 board' or 'Fix ERC')"
+        self._has_placeholder = False
+        self._apply_dark_theme()
         self._build_ui()
         self._build_bubble()
+        self._refresh_projects()
         self._apply_topmost()
         self.root.protocol("WM_DELETE_WINDOW", self.hide_to_bubble)
         self._refresh_models(async_run=True)
@@ -259,145 +266,261 @@ class KiCadAssistantWindow:
             self.show_panel()
         self.root.after(250, self._poll_activity_log)
 
+    def _apply_dark_theme(self) -> None:
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure("TCombobox", fieldbackground="#0f172a", background="#334155", foreground="#f8fafc")
+        style.map("TCombobox", fieldbackground=[("readonly", "#0f172a")], foreground=[("readonly", "#f8fafc")])
+
+    def _btn(
+        self,
+        parent: tk.Misc,
+        text: str,
+        command: Any,
+        *,
+        bg: str = "#334155",
+        fg: str = "#f8fafc",
+        active_bg: str = "#475569",
+        bold: bool = False,
+        padx: int = 8,
+        pady: int = 3,
+    ) -> tk.Button:
+        return tk.Button(
+            parent,
+            text=text,
+            command=command,
+            bg=bg,
+            fg=fg,
+            activebackground=active_bg,
+            activeforeground="#ffffff",
+            relief=tk.FLAT,
+            bd=0,
+            padx=padx,
+            pady=pady,
+            font=("Segoe UI", 8, "bold" if bold else "normal"),
+            cursor="hand2",
+        )
+
     def _build_ui(self) -> None:
-        top_frame = ttk.Frame(self.panel_frame, padding=8)
-        top_frame.pack(fill=tk.X)
+        # 1. Branded Header Bar
+        header = tk.Frame(self.panel_frame, bg="#1e293b", padx=10, pady=8)
+        header.pack(fill=tk.X)
 
-        ttk.Label(top_frame, text="Model:").pack(side=tk.LEFT)
-        self.model_combo = ttk.Combobox(
-            top_frame,
-            textvariable=self.model_var,
-            width=24,
-            state="normal",
-        )
-        self.model_combo.pack(side=tk.LEFT, padx=(4, 4))
-        self.model_combo.bind("<<ComboboxSelected>>", self._on_model_changed)
+        tk.Label(
+            header,
+            text="KiCad AI",
+            bg="#1e293b",
+            fg="#38bdf8",
+            font=("Segoe UI", 11, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 8))
 
-        ttk.Button(top_frame, text="Refresh", command=lambda: self._refresh_models(True)).pack(
-            side=tk.LEFT, padx=(0, 4)
-        )
-        ttk.Button(top_frame, text="Settings", command=self._open_settings).pack(
-            side=tk.LEFT, padx=(0, 8)
-        )
         self.mode_badge = tk.Label(
-            top_frame,
+            header,
             text="OFFLINE",
             bg="#15803d",
             fg="#ffffff",
             font=("Segoe UI", 8, "bold"),
-            padx=6,
+            padx=7,
             pady=2,
         )
-        self.mode_badge.pack(side=tk.RIGHT, padx=(4, 0))
-        ttk.Checkbutton(
-            top_frame,
-            text="Always on top",
-            variable=self.always_on_top_var,
-            command=self._apply_topmost,
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Checkbutton(
-            top_frame,
-            text="Confirm edits",
-            variable=self.confirm_edits_var,
-        ).pack(side=tk.LEFT)
+        self.mode_badge.pack(side=tk.LEFT)
         self._update_mode_badge()
 
-        proj_frame = ttk.Frame(self.panel_frame, padding=(8, 0, 8, 6))
-        proj_frame.pack(fill=tk.X)
-        ttk.Label(proj_frame, text="Workspace:").grid(row=0, column=0, sticky=tk.W)
-        ttk.Entry(
-            proj_frame,
-            textvariable=self.workspace_var,
-            state="readonly",
-        ).grid(row=0, column=1, sticky=tk.EW, padx=(4, 8))
-        ttk.Label(proj_frame, text="Project:").grid(row=0, column=2, sticky=tk.W)
-        ttk.Entry(proj_frame, textvariable=self.project_var, width=16).grid(
-            row=0, column=3, sticky=tk.EW, padx=(4, 8)
+        self._btn(header, "Quit", self.quit_app, bg="#475569", active_bg="#dc2626").pack(
+            side=tk.RIGHT, padx=(4, 0)
         )
-        ttk.Label(proj_frame, text="Phase:").grid(row=0, column=4, sticky=tk.W)
+        self._btn(header, "Hide", self.hide_to_bubble, bg="#334155").pack(
+            side=tk.RIGHT, padx=(4, 0)
+        )
+        self._btn(header, "Settings", self._open_settings, bg="#0284c7", active_bg="#0369a1", bold=True).pack(
+            side=tk.RIGHT, padx=(4, 0)
+        )
+        self._btn(header, "Setup", self._open_setup_wizard, bg="#334155").pack(
+            side=tk.RIGHT, padx=(4, 0)
+        )
+
+        # 2. Project / Model / Phase Selector Card
+        ctx_frame = tk.Frame(self.panel_frame, bg="#162032", padx=10, pady=7)
+        ctx_frame.pack(fill=tk.X)
+
+        tk.Label(ctx_frame, text="Project:", bg="#162032", fg="#94a3b8", font=("Segoe UI", 8, "bold")).grid(
+            row=0, column=0, sticky=tk.W
+        )
+        self.project_combo = ttk.Combobox(
+            ctx_frame,
+            textvariable=self.project_var,
+            width=18,
+            state="normal",
+        )
+        self.project_combo.grid(row=0, column=1, sticky=tk.EW, padx=(4, 6))
+        self._btn(ctx_frame, "Folder", self._browse_workspace, bg="#334155", padx=6, pady=2).grid(
+            row=0, column=2, padx=(0, 8)
+        )
+
+        tk.Label(ctx_frame, text="Phase:", bg="#162032", fg="#94a3b8", font=("Segoe UI", 8, "bold")).grid(
+            row=0, column=3, sticky=tk.W
+        )
         self.phase_combo = ttk.Combobox(
-            proj_frame,
+            ctx_frame,
             textvariable=self.phase_var,
             values=list(VALID_PHASE_MODES),
             width=10,
             state="readonly",
         )
-        self.phase_combo.grid(row=0, column=5, sticky=tk.W, padx=(4, 0))
+        self.phase_combo.grid(row=0, column=4, sticky=tk.W, padx=(4, 0))
         self.phase_combo.bind("<<ComboboxSelected>>", self._on_phase_changed)
-        proj_frame.columnconfigure(1, weight=1)
 
-        action_frame = ttk.Frame(self.panel_frame, padding=(8, 0, 8, 6))
+        tk.Label(ctx_frame, text="Model:", bg="#162032", fg="#94a3b8", font=("Segoe UI", 8, "bold")).grid(
+            row=1, column=0, sticky=tk.W, pady=(6, 0)
+        )
+        self.model_combo = ttk.Combobox(
+            ctx_frame,
+            textvariable=self.model_var,
+            width=22,
+            state="normal",
+        )
+        self.model_combo.grid(row=1, column=1, sticky=tk.EW, padx=(4, 6), pady=(6, 0))
+        self.model_combo.bind("<<ComboboxSelected>>", self._on_model_changed)
+        self._btn(ctx_frame, "Refresh", lambda: self._refresh_models(True), bg="#334155", padx=6, pady=2).grid(
+            row=1, column=2, padx=(0, 8), pady=(6, 0)
+        )
+
+        toggles = tk.Frame(ctx_frame, bg="#162032")
+        toggles.grid(row=1, column=3, columnspan=2, sticky=tk.E, pady=(6, 0))
+        tk.Checkbutton(
+            toggles,
+            text="On Top",
+            variable=self.always_on_top_var,
+            command=self._apply_topmost,
+            bg="#162032",
+            fg="#cbd5e1",
+            selectcolor="#0f172a",
+            activebackground="#162032",
+            activeforeground="#ffffff",
+            font=("Segoe UI", 8),
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Checkbutton(
+            toggles,
+            text="Confirm Edits",
+            variable=self.confirm_edits_var,
+            bg="#162032",
+            fg="#cbd5e1",
+            selectcolor="#0f172a",
+            activebackground="#162032",
+            activeforeground="#ffffff",
+            font=("Segoe UI", 8),
+        ).pack(side=tk.LEFT)
+        ctx_frame.columnconfigure(1, weight=1)
+
+        # 3. One-Click Tools Bar
+        action_frame = tk.Frame(self.panel_frame, bg="#0f172a", padx=10, pady=6)
         action_frame.pack(fill=tk.X)
-        ttk.Button(
-            action_frame,
-            text="KiCad Status",
-            command=lambda: self._run_quick_tool("get_kicad_status", {}),
-        ).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(
-            action_frame,
-            text="Run ERC",
-            command=lambda: self._run_project_check("run_erc"),
-        ).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(
-            action_frame,
-            text="Run DRC",
-            command=lambda: self._run_project_check("run_drc"),
-        ).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(
-            action_frame,
-            text="Auto-Fix",
-            command=lambda: self._run_project_check("auto_fix_schematic"),
-        ).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(
-            action_frame,
-            text="Live Selection",
-            command=lambda: self._run_quick_tool("get_live_selection", {}),
-        ).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(
-            action_frame,
-            text="Quit",
-            command=self.quit_app,
-        ).pack(side=tk.RIGHT, padx=(4, 0))
-        ttk.Button(
-            action_frame,
-            text="Hide Bubble",
-            command=self.hide_to_bubble,
-        ).pack(side=tk.RIGHT, padx=(4, 0))
-        ttk.Button(
-            action_frame,
-            text="Clear",
-            command=self._clear_chat,
-        ).pack(side=tk.RIGHT)
+        self._btn(action_frame, "ERC", lambda: self._run_project_check("run_erc"), bg="#1e3a5f", active_bg="#0284c7").pack(
+            side=tk.LEFT, padx=(0, 4)
+        )
+        self._btn(action_frame, "DRC", lambda: self._run_project_check("run_drc"), bg="#1e3a5f", active_bg="#0284c7").pack(
+            side=tk.LEFT, padx=(0, 4)
+        )
+        self._btn(action_frame, "Auto-Fix", lambda: self._run_project_check("auto_fix_schematic"), bg="#1e3a5f", active_bg="#0284c7").pack(
+            side=tk.LEFT, padx=(0, 4)
+        )
+        self._btn(action_frame, "Live Selection", lambda: self._run_quick_tool("get_live_selection", {}), bg="#1e3a5f", active_bg="#0284c7").pack(
+            side=tk.LEFT, padx=(0, 4)
+        )
+        self._btn(action_frame, "Visual", lambda: self._run_project_check("inspect_visual_layout"), bg="#1e3a5f", active_bg="#0284c7").pack(
+            side=tk.LEFT, padx=(0, 4)
+        )
+        self._btn(action_frame, "Clear", self._clear_chat, bg="#334155").pack(side=tk.RIGHT)
 
+        # 4. Beginner Quick-Prompt Chips
+        chips_frame = tk.Frame(self.panel_frame, bg="#0f172a", padx=10, pady=2)
+        chips_frame.pack(fill=tk.X, pady=(0, 4))
+        for label, prompt_text in (
+            ("New PCB", "Help me plan a new PCB project using the 6-point pre-design checklist."),
+            ("Fix ERC/DRC", "Run ERC and schematic rule checks on the active project and fix any issues."),
+            ("JLCPCB 4L Rules", "Apply the jlcpcb_4L_jlc04161h fab profile to the active project."),
+            ("50Ω RF Trace", "Calculate the 50 Ohm microstrip trace width for JLCPCB 4-layer JLC04161H."),
+        ):
+            self._btn(
+                chips_frame,
+                label,
+                lambda p=prompt_text: self._send_quick_prompt(p),
+                bg="#1e293b",
+                fg="#7dd3fc",
+                active_bg="#0369a1",
+                padx=7,
+                pady=2,
+            ).pack(side=tk.LEFT, padx=(0, 5))
+
+        # 5. Color-Coded Chat Transcript
         self.transcript = scrolledtext.ScrolledText(
             self.panel_frame,
             wrap=tk.WORD,
             state=tk.DISABLED,
-            font=("Consolas", 9),
+            bg="#0b1220",
+            fg="#e2e8f0",
+            insertbackground="#38bdf8",
+            relief=tk.FLAT,
+            padx=10,
+            pady=8,
+            font=("Segoe UI", 9),
         )
-        self.transcript.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 6))
+        self.transcript.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 6))
+        self.transcript.tag_configure("speaker_user", foreground="#38bdf8", font=("Segoe UI", 9, "bold"))
+        self.transcript.tag_configure("speaker_ai", foreground="#4ade80", font=("Segoe UI", 9, "bold"))
+        self.transcript.tag_configure("speaker_tool", foreground="#94a3b8", font=("Consolas", 8, "bold"))
+        self.transcript.tag_configure("speaker_err", foreground="#f87171", font=("Segoe UI", 9, "bold"))
+        self.transcript.tag_configure("body_tool", foreground="#94a3b8", font=("Consolas", 8))
+        self.transcript.tag_configure("body_normal", foreground="#e2e8f0", font=("Segoe UI", 9))
 
-        input_frame = ttk.Frame(self.panel_frame, padding=(8, 0, 8, 6))
+        # 6. Chat Input Bar
+        input_frame = tk.Frame(self.panel_frame, bg="#1e293b", padx=10, pady=8)
         input_frame.pack(fill=tk.X)
-        self.input_entry = ttk.Entry(input_frame)
-        self.input_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        self.input_entry = tk.Entry(
+            input_frame,
+            bg="#0f172a",
+            fg="#f8fafc",
+            insertbackground="#38bdf8",
+            relief=tk.FLAT,
+            font=("Segoe UI", 10),
+        )
+        self.input_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=6, padx=(0, 8))
         self.input_entry.bind("<Return>", lambda _event: self._on_send())
-        self.send_button = ttk.Button(input_frame, text="Send", command=self._on_send)
+        self.input_entry.bind("<FocusIn>", self._clear_placeholder)
+        self.input_entry.bind("<FocusOut>", self._restore_placeholder)
+        self._restore_placeholder()
+
+        self.send_button = self._btn(
+            input_frame,
+            "Send",
+            self._on_send,
+            bg="#0284c7",
+            active_bg="#0369a1",
+            bold=True,
+            padx=14,
+            pady=6,
+        )
         self.send_button.pack(side=tk.RIGHT)
 
-        status_bar = ttk.Label(
+        status_bar = tk.Label(
             self.panel_frame,
             textvariable=self.status_var,
-            relief=tk.SUNKEN,
+            bg="#020617",
+            fg="#94a3b8",
             anchor=tk.W,
-            padding=(6, 2),
+            padx=10,
+            pady=4,
+            font=("Segoe UI", 8),
         )
         status_bar.pack(fill=tk.X, side=tk.BOTTOM)
 
         self._append_transcript(
             "System",
-            "Offline KiCad MCP assistant ready. File edits require confirmation when "
-            "'Confirm edits' is checked. Save/reload in KiCad after disk changes.",
+            "KiCad AI is ready (offline localhost by default). Pick a project above, click a quick chip, "
+            "or ask anything below. Click 'Setup' for a 1-click health check or 'Settings' to add APIs.",
         )
 
     def _build_bubble(self) -> None:
@@ -564,7 +687,19 @@ class KiCadAssistantWindow:
     def _append_transcript(self, speaker: str, text: str) -> None:
         def _insert() -> None:
             self.transcript.configure(state=tk.NORMAL)
-            self.transcript.insert(tk.END, f"[{speaker}]\n{text.strip()}\n\n")
+            low = speaker.lower()
+            if low == "you":
+                s_tag, b_tag = "speaker_user", "body_normal"
+            elif low.startswith("assistant"):
+                s_tag, b_tag = "speaker_ai", "body_normal"
+            elif low == "error":
+                s_tag, b_tag = "speaker_err", "body_normal"
+            elif low.startswith(("tool:", "live:")):
+                s_tag, b_tag = "speaker_tool", "body_tool"
+            else:
+                s_tag, b_tag = "speaker_tool", "body_normal"
+            self.transcript.insert(tk.END, f"{speaker}\n", s_tag)
+            self.transcript.insert(tk.END, f"{text.strip()}\n\n", b_tag)
             self.transcript.see(tk.END)
             self.transcript.configure(state=tk.DISABLED)
 
@@ -572,6 +707,55 @@ class KiCadAssistantWindow:
             _insert()
         else:
             self.root.after(0, _insert)
+
+    def _clear_placeholder(self, _event: Any = None) -> None:
+        if self._has_placeholder:
+            self.input_entry.delete(0, tk.END)
+            self.input_entry.configure(fg="#f8fafc")
+            self._has_placeholder = False
+
+    def _restore_placeholder(self, _event: Any = None) -> None:
+        if not self.input_entry.get().strip():
+            self.input_entry.delete(0, tk.END)
+            self.input_entry.insert(0, self._placeholder)
+            self.input_entry.configure(fg="#64748b")
+            self._has_placeholder = True
+
+    def _refresh_projects(self) -> None:
+        ws = Path(self.workspace_var.get().strip() or str(workspace_root()))
+        projects = discover_projects(ws)
+        if hasattr(self, "project_combo"):
+            self.project_combo["values"] = projects
+            if projects and not self.project_var.get().strip():
+                self.project_var.set(projects[0])
+
+    def _browse_workspace(self) -> None:
+        chosen = filedialog.askdirectory(
+            parent=self.root,
+            title="Select KiCad Projects Workspace Folder",
+            initialdir=self.workspace_var.get().strip() or str(workspace_root()),
+        )
+        if chosen:
+            resolved = str(Path(chosen).expanduser().resolve())
+            os.environ["KICAD_MCP_WORKSPACE"] = resolved
+            self.workspace_var.set(resolved)
+            self._refresh_projects()
+            self.status_var.set(f"Workspace switched to {resolved}")
+
+    def _open_setup_wizard(self) -> None:
+        SetupWizardDialog(
+            parent=self.root,
+            ollama_host=self.host,
+            on_open_settings=self._open_settings,
+        )
+
+    def _send_quick_prompt(self, prompt_text: str) -> None:
+        if self._busy:
+            return
+        self._clear_placeholder()
+        self.input_entry.delete(0, tk.END)
+        self.input_entry.insert(0, prompt_text)
+        self._on_send()
 
     def _set_busy(self, busy: bool, status: str) -> None:
         def _update() -> None:
@@ -735,6 +919,8 @@ class KiCadAssistantWindow:
 
     def _on_send(self) -> None:
         if self._busy:
+            return
+        if self._has_placeholder:
             return
         prompt = self.input_entry.get().strip()
         if not prompt:

@@ -1,10 +1,20 @@
 # KiCad MCP
 
-A provider-neutral Model Context Protocol (MCP) server for assisting AI clients
-with KiCad project creation, schematic edits, BOM export, starter PCB footprint
-placement, and KiCad-native ERC/DRC checks. The AI model is supplied by the
-connected MCP client; this server does not require Gemini, OpenAI, Anthropic,
-Copilot, or other provider API keys.
+A local, offline-first Model Context Protocol (MCP) server (**48 tools**) and floating
+**KiCad AI** assistant for KiCad 10: schematic/PCB creation, KiCad 10 live IPC (`kipy`),
+controlled-impedance & HPWL placement, IPC-7351B custom footprints, bundled `ngspice`
+simulation, IPC-2221 power/thermal audits, fab `.kicad_dru` rule-packs, and multi-provider
+API support (offline Ollama by default; optional OpenAI/Gemini/Claude/Custom APIs in Settings).
+
+## Easy 1-Click Windows Setup
+
+1. Install **KiCad 10**, **Python 3.10+**, and (for offline AI) **Ollama**.
+2. Double-click **`install.bat`** in this folder (or run `powershell -ExecutionPolicy Bypass -File scripts\setup_wizard.ps1`).
+   - Creates `.venv` and installs all dependencies (`kicad-python`, `kicad-sch-api`, `pypdfium2`, `pillow`).
+   - Configures Ollama for 4 GB VRAM GPUs, pulls `qwen3.5:2b`, and builds `kicad-offline`.
+   - Installs the KiCad 10 PCB Editor plugin and creates the **`KiCad 10 + AI Assistant`** Desktop & Start Menu launcher (starts **only** when KiCad opens and exits when KiCad closes — nothing runs at Windows login).
+3. Double-click **`KiCad 10 + AI Assistant`** on your Desktop and click the floating **`KiCad AI`** bubble.
+   - Click **`Setup`** inside the panel anytime for a 1-click health check, or **`Settings`** to add OpenAI/Gemini/Claude/Custom APIs and BOM keys.
 
 ## Scope and limitations
 

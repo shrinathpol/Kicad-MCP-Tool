@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from kicad_mcp.setup_check import discover_projects, run_setup_diagnostics
 from kicad_mcp.ui_panel import (
     compute_dock_geometry,
     format_tool_preview,
@@ -96,6 +97,19 @@ class UiPanelTests(unittest.TestCase):
         self.assertFalse(
             parse_kicad_running_from_tasklist('"notepad.exe","9999","Console","1","10,000 K"')
         )
+
+    def test_discover_projects_and_setup_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            p1 = ws / "amp_board"
+            p1.mkdir()
+            (p1 / "amp_board.kicad_pro").write_text("{}", encoding="utf-8")
+            (ws / "not_a_project").mkdir()
+            self.assertEqual(discover_projects(ws), ["amp_board"])
+
+        report = run_setup_diagnostics()
+        check_ids = {c["id"] for c in report["checks"]}
+        self.assertTrue({"kicad_cli", "ngspice", "kicad_ipc", "ollama"}.issubset(check_ids))
 
 
 if __name__ == "__main__":
