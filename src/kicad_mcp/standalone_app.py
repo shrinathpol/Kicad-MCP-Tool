@@ -12,8 +12,8 @@ os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
 from PySide6.QtCore import QTimer
 
-from .ui.drawer_window import KiCadAIApp
-from .ui_panel import _acquire_single_instance, is_kicad_running
+from kicad_mcp.ui.drawer_window import KiCadAIApp
+from kicad_mcp.ui_panel import _acquire_single_instance, is_kicad_running
 
 _KICAD_EXES = (
     Path(r"C:\Program Files\KiCad\10.0\bin\kicad.exe"),
@@ -35,6 +35,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workspace", help="Override KICAD_MCP_WORKSPACE.")
     parser.add_argument("--gguf", help="Optional local .gguf model path for in-process llama.cpp.")
     parser.add_argument("--expanded", action="store_true", help="Open directly into the glassmorphic side drawer.")
+    parser.add_argument("--launch-kicad", action="store_true", help="Auto-launch KiCad 10 and monitor its process.")
+    parser.add_argument("--install-plugin", action="store_true", help="Register KiCad 10 PCB Editor plugin and exit.")
     parser.add_argument("--no-kicad", action="store_true", help="Do not auto-launch KiCad 10.")
     parser.add_argument(
         "--exit-on-kicad-close",
@@ -42,6 +44,27 @@ def main(argv: list[str] | None = None) -> int:
         help="Automatically release VRAM and exit when KiCad closes.",
     )
     args = parser.parse_args(argv)
+
+    if args.install_plugin:
+        plugin_dir = Path.home() / "Documents" / "KiCad" / "10.0" / "scripting" / "plugins"
+        plugin_dir.mkdir(parents=True, exist_ok=True)
+        exe_path = Path(sys.executable).resolve()
+        loader = plugin_dir / "kicad_mcp_assistant_loader.py"
+        loader.write_text(
+            f'"""KiCad 10 PCB Editor ActionPlugin launcher for KiCadAI."""\n'
+            f"import subprocess\nimport pcbnew\n\n"
+            f"class KiCadAIAssistantPlugin(pcbnew.ActionPlugin):\n"
+            f"    def defaults(self):\n"
+            f'        self.name = "KiCad AI Assistant"\n'
+            f'        self.category = "AI Assistant"\n'
+            f'        self.description = "Open the glassmorphic KiCad AI drawer"\n'
+            f"        self.show_toolbar_button = True\n\n"
+            f"    def Run(self):\n"
+            f"        subprocess.Popen([r\"{exe_path}\", \"--expanded\", \"--no-kicad\"], creationflags=getattr(subprocess, \"CREATE_NO_WINDOW\", 0))\n\n"
+            f"KiCadAIAssistantPlugin().register()\n",
+            encoding="utf-8",
+        )
+        return 0
 
     if not _acquire_single_instance():
         return 0
