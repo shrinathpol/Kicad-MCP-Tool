@@ -455,16 +455,46 @@ def next_token_accuracy(predictions, labels) -> float:
 
 
 def load_training_feedback(feedback_root: Path) -> list[tuple[str, str]]:
-    supported_suffixes = {".md", ".txt", ".json", ".rpt"}
+    supported_suffixes = {".md", ".txt", ".json", ".jsonl", ".rpt"}
     if not feedback_root.is_dir():
         return []
-    return [
-        (str(path), path.read_text(encoding="utf-8", errors="replace"))
-        for path in _iter_project_files(feedback_root, "*")
-        if path.is_file()
-        and path.suffix.lower() in supported_suffixes
-        and not path.name.startswith(".")
-    ]
+    records: list[tuple[str, str]] = []
+    for path in _iter_project_files(feedback_root, "*"):
+        if (
+            not path.is_file()
+            or path.suffix.lower() not in supported_suffixes
+            or path.name.startswith(".")
+        ):
+            continue
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        if path.suffix.lower() == ".jsonl":
+            formatted_lines: list[str] = []
+            for idx, line in enumerate(raw.splitlines(), start=1):
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                try:
+                    item = json.loads(stripped)
+                except json.JSONDecodeError:
+                    formatted_lines.append(stripped)
+                    continue
+                if isinstance(item, dict) and {"prompt", "chosen"}.issubset(item.keys()):
+                    cat = item.get("category", f"pair_{idx}")
+                    block = (
+                        f"Verified EDA Example ({cat}):\n"
+                        f"Prompt: {item['prompt']}\n"
+                        f"Verified Solution: {item['chosen']}\n"
+                    )
+                    if item.get("rejected"):
+                        block += f"Avoid (Rejected): {item['rejected']}\n"
+                    formatted_lines.append(block)
+                else:
+                    formatted_lines.append(stripped)
+            if formatted_lines:
+                records.append((str(path), "\n".join(formatted_lines)))
+        else:
+            records.append((str(path), raw))
+    return records
 
 
 def extract_mcp_tool_docs(source: str) -> list[tuple[str, str]]:
