@@ -41,6 +41,8 @@ PHASE_SPECS: dict[PhaseName, AgentPhaseSpec] = {
                 "calculate_rc_lowpass",
                 "search_project_documents",
                 "search_kicad_docs",
+                "list_fab_profiles",
+                "lookup_offline_part",
                 "review_compliance",
                 "create_project",
             }
@@ -99,6 +101,8 @@ PHASE_SPECS: dict[PhaseName, AgentPhaseSpec] = {
                 "get_live_board_summary",
                 "search_footprints",
                 "generate_ipc7351_footprint",
+                "list_fab_profiles",
+                "apply_fab_profile",
                 "set_board_constraints",
                 "auto_size_board_outline",
                 "place_footprint",

@@ -39,6 +39,14 @@ from .library_engine import (
     generate_ipc7351_footprint as _generate_ipc7351_footprint,
     generate_kicad_symbol as _generate_kicad_symbol,
 )
+from .bom_offline import lookup_offline_part as _lookup_offline_part
+from .dpo_pipeline import (
+    generate_contrastive_dpo_dataset as _generate_contrastive_dpo_dataset,
+)
+from .fab_profiles import (
+    apply_fab_profile as _apply_fab_profile,
+    list_fab_profiles as _list_fab_profiles,
+)
 from .verification_engine import (
     audit_power_and_thermal as _audit_power_and_thermal,
     create_hierarchical_sheet as _create_hierarchical_sheet,
@@ -2139,6 +2147,42 @@ def inspect_visual_layout(
 ) -> dict[str, object]:
     """Export schematic or PCB SVG via kicad-cli and run deterministic visual clarity checks."""
     return _inspect_visual_layout(project_name=project_name, target=target)
+
+
+@mcp.tool()
+def list_fab_profiles() -> dict[str, object]:
+    """List bundled declarative fabricator DFM rule-packs (JLCPCB, PCBWay, Eurocircuits)."""
+    return _list_fab_profiles()
+
+
+@mcp.tool()
+def apply_fab_profile(project_name: str, profile_name: str) -> dict[str, object]:
+    """Apply a versioned fabricator DFM rule-pack to .kicad_pro and generate custom .kicad_dru rules."""
+    return _apply_fab_profile(project_name=project_name, profile_name=profile_name)
+
+
+@mcp.tool()
+def lookup_offline_part(
+    query: str,
+    db_path: str | None = None,
+    basic_only: bool = False,
+    max_results: int = 10,
+) -> dict[str, object]:
+    """Search a local offline SQLite parts catalog (JLCPCB/LCSC snapshot) with zero network calls."""
+    return _lookup_offline_part(
+        query=query,
+        db_path=db_path,
+        basic_only=basic_only,
+        max_results=max_results,
+    )
+
+
+@mcp.tool()
+def generate_contrastive_dpo_dataset(
+    output_path: str = "models/dpo_eda_pairs.jsonl",
+) -> dict[str, object]:
+    """Generate compiler-verified contrastive ERC/DRC DPO (prompt, chosen, rejected) JSONL pairs."""
+    return _generate_contrastive_dpo_dataset(output_path=output_path)
 
 
 def main() -> None:

@@ -27,6 +27,7 @@ MUTATING_TOOLS: frozenset[str] = frozenset(
     {
         "create_project",
         "set_board_constraints",
+        "apply_fab_profile",
         "add_component",
         "connect_component_pins",
         "attach_power_symbol",
