@@ -37,12 +37,12 @@ The trainer uses NVIDIA CUDA only; verify the NVIDIA device with `nvidia-smi` an
 - `src/kicad_mcp/settings.py` & `src/kicad_mcp/settings_dialog.py` — Tabbed Settings panel (`AI & APIs`, `Custom APIs`, `BOM / Parts APIs`, `KiCad & VRAM`) persisted outside git in `%APPDATA%\kicad-mcp\settings.json`.
 - `src/kicad_mcp/ui_panel.py` & `kicad_plugin/kicad_mcp_assistant_plugin.py` — Floating mobile-style `KiCad AI` bubble with live KiCad 10 selection injection and `ActionPlugin`.
 - `src/kicad_mcp/training.py` — CUDA QLoRA trainer with opt-in bounded GitHub project discovery, held-out evaluation, 80% next-token target, and graceful Ctrl+C save. Automatically ingests verified records from `training-data/feedback`.
-- `MODEL_TRAINING.md` — NVIDIA setup, one-command training, reference discovery, failure-feedback format, and accuracy/stopping limitations.
-- Full engineering references in repo root:
-  - `KICAD_DESIGN_RULES.md` — Canonical KiCad schematic/PCB rules.
-  - `PCB_DESIGN_GUIDE.md` — 4-layer stackups, 50-Ohm RF/CPWG/antenna keepouts, Li-ion safety, IPC/FCC/CE/WPC-BIS standards, KiCad Net Classes, ERC/DRC fixes, and pre-fab checklist.
-  - `EDA_AI_FAILURE_MODES_AND_LIBRARY_GUIDE.md` — AI EDA failure modes, deterministic guardrails, IEEE/IEC symbol rules, and IPC-7351B footprint engineering.
-  - `ANTIGRAVITY_HANDOFF.md` — Detailed implementation & verification handoff.
+- `docs/MODEL_TRAINING.md` — NVIDIA setup, one-command training, reference discovery, failure-feedback format, and accuracy/stopping limitations.
+- Full engineering references in `docs/`:
+  - `docs/KICAD_DESIGN_RULES.md` — Canonical KiCad schematic/PCB rules.
+  - `docs/PCB_DESIGN_GUIDE.md` — 4-layer stackups, 50-Ohm RF/CPWG/antenna keepouts, Li-ion safety, IPC/FCC/CE/WPC-BIS standards, KiCad Net Classes, ERC/DRC fixes, and pre-fab checklist.
+  - `docs/EDA_AI_FAILURE_MODES_AND_LIBRARY_GUIDE.md` — AI EDA failure modes, deterministic guardrails, IEEE/IEC symbol rules, and IPC-7351B footprint engineering.
+  - `docs/ANTIGRAVITY_HANDOFF.md` — Detailed implementation & verification handoff.
 
 ## 3. Mandatory KiCad Design Rules
 1. **Offline-first:** Keep schematic/PCB generation, ERC/DRC, and inference offline on localhost by default; external datasheet or BOM stock lookups must remain separate and opt-in.

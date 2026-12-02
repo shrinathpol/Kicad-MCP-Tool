@@ -722,9 +722,10 @@ def _load_training_documents(
         "PCB_DESIGN_GUIDE.md",
         "EDA_AI_FAILURE_MODES_AND_LIBRARY_GUIDE.md",
     ):
-        doc_path = repo_root / doc_name
-        if doc_path.is_file():
-            documents.append((str(doc_path), doc_path.read_text(encoding="utf-8")))
+        for candidate in (repo_root / "docs" / doc_name, repo_root / doc_name):
+            if candidate.is_file():
+                documents.append((str(candidate), candidate.read_text(encoding="utf-8")))
+                break
     documents.extend(guides)
     documents.extend(_load_mcp_tool_docs())
     documents.append(("KiCad design workflow", _KICAD_WORKFLOW))
