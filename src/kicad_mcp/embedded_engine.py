@@ -228,11 +228,13 @@ class EmbeddedKiCadEngine:
             if self._fallback_session is None:
                 self._fallback_session = OllamaChatSession(
                     model=self.fallback_model,
-                    num_ctx=self.n_ctx,
+                    num_ctx=max(8192, self.n_ctx),
                     phase_mode=self.phase_mode,
                     think=False,
                     confirm_mutating_tool=self.confirm_mutating_tool,
                 )
+            else:
+                self._fallback_session.confirm_mutating_tool = self.confirm_mutating_tool
             res = self._fallback_session.send(user_message, on_tool_event=on_tool_event)
             if on_token and res.get("reply"):
                 on_token(res["reply"])

@@ -39,9 +39,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install-plugin", action="store_true", help="Register KiCad 10 PCB Editor plugin and exit.")
     parser.add_argument("--no-kicad", action="store_true", help="Do not auto-launch KiCad 10.")
     parser.add_argument(
+        "--stay-open",
+        action="store_true",
+        help="Keep KiCadAI open even after KiCad closes (by default it exits when KiCad closes).",
+    )
+    parser.add_argument(
         "--exit-on-kicad-close",
         action="store_true",
-        help="Automatically release VRAM and exit when KiCad closes.",
+        help="Exit automatically when KiCad closes (default behavior unless --stay-open is set).",
     )
     args = parser.parse_args(argv)
 
@@ -74,13 +79,27 @@ def main(argv: list[str] | None = None) -> int:
         if kicad is not None:
             subprocess.Popen([str(kicad)], cwd=str(kicad.parent))
 
+    if not args.workspace and not os.environ.get("KICAD_MCP_WORKSPACE"):
+        for cand in (
+            Path.home() / "Documents" / "KiCad" / "10.0" / "projects",
+            Path.home() / "Documents" / "KiCad",
+            Path.home() / "KiCadProjects",
+        ):
+            if cand.is_dir():
+                args.workspace = str(cand)
+                break
+        if not args.workspace:
+            fallback_ws = Path.home() / "Documents" / "KiCad" / "10.0" / "projects"
+            fallback_ws.mkdir(parents=True, exist_ok=True)
+            args.workspace = str(fallback_ws)
+
     app = KiCadAIApp(
         workspace=args.workspace,
         start_expanded=bool(args.expanded),
         gguf_path=args.gguf,
     )
 
-    if args.exit_on_kicad_close:
+    if not args.stay_open:
         saw_kicad = {"seen": is_kicad_running()}
 
         def _watch() -> None:
@@ -92,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
 
         timer = QTimer()
         timer.timeout.connect(_watch)
-        timer.start(2500)
+        timer.start(2000)
         app._kicad_watch_timer = timer  # type: ignore[attr-defined]
 
     return app.run()

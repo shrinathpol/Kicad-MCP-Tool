@@ -612,6 +612,20 @@ class OllamaChatSession:
             last_reply = "Reached maximum tool rounds without a final assistant text response."
         return self._build_result(last_reply, executed_calls)
 
+    @staticmethod
+    def _truncate_tool_content(outcome: dict[str, Any], max_chars: int = 3200) -> str:
+        raw = json.dumps(outcome, default=str)
+        if len(raw) <= max_chars:
+            return raw
+        return raw[:max_chars] + '... [truncated to fit local model context]'
+
+    def _trim_history_to_budget(self, max_total_chars: int = 18000) -> None:
+        while len(self.messages) > 3:
+            total = sum(len(str(m.get("content") or "")) for m in self.messages)
+            if total <= max_total_chars:
+                break
+            del self.messages[1]
+
     def send(
         self,
         user_message: str,
@@ -636,6 +650,7 @@ class OllamaChatSession:
             self.messages[0]["content"] = self.system_prompt
 
         self.messages.append({"role": "user", "content": user_message})
+        self._trim_history_to_budget()
         executed_calls: list[dict[str, Any]] = []
 
         if self.api_type == "openai_compatible":
@@ -684,7 +699,7 @@ class OllamaChatSession:
                     {
                         "role": "tool",
                         "tool_name": tool_name,
-                        "content": json.dumps(event["outcome"], default=str),
+                        "content": self._truncate_tool_content(event["outcome"]),
                     }
                 )
 
