@@ -155,12 +155,15 @@ class KiCadAssistantWindow:
         project_name: str = "",
         start_minimized: bool = True,
         watch_kicad: bool = False,
+        exit_on_kicad_close: bool = False,
     ) -> None:
         if workspace:
             os.environ["KICAD_MCP_WORKSPACE"] = str(Path(workspace).expanduser().resolve())
 
         self.host = host
         self._watch_kicad = watch_kicad
+        self._exit_on_kicad_close = exit_on_kicad_close
+        self._saw_kicad = False
         self._kicad_visible = not watch_kicad
         self.root = tk.Tk()
         self.root.title("KiCad MCP Assistant (Offline)")
@@ -204,6 +207,7 @@ class KiCadAssistantWindow:
         self._refresh_models(async_run=True)
         if watch_kicad:
             if is_kicad_running():
+                self._saw_kicad = True
                 self._kicad_visible = True
                 self.hide_to_bubble()
             else:
@@ -418,12 +422,17 @@ class KiCadAssistantWindow:
             running = is_kicad_running()
 
             def _apply() -> None:
-                if running and not self._kicad_visible:
-                    self._kicad_visible = True
-                    self.hide_to_bubble()
+                if running:
+                    self._saw_kicad = True
+                    if not self._kicad_visible:
+                        self._kicad_visible = True
+                        self.hide_to_bubble()
                 elif not running and self._kicad_visible:
                     self._kicad_visible = False
                     self._mode = "hidden"
+                    if self._exit_on_kicad_close and self._saw_kicad:
+                        self.quit_app()
+                        return
                     self.root.withdraw()
                 self.root.after(2000, self._poll_kicad_process)
 
@@ -644,6 +653,11 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Auto-show the floating bubble whenever KiCad is open and hide it when KiCad closes.",
     )
+    parser.add_argument(
+        "--exit-on-kicad-close",
+        action="store_true",
+        help="Exit the assistant process automatically when KiCad closes.",
+    )
     args = parser.parse_args(argv)
 
     if not _acquire_single_instance():
@@ -656,6 +670,7 @@ def main(argv: list[str] | None = None) -> None:
         project_name=args.project,
         start_minimized=not args.expanded,
         watch_kicad=args.watch_kicad,
+        exit_on_kicad_close=args.exit_on_kicad_close,
     )
     window.run()
 

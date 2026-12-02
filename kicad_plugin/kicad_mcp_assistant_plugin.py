@@ -58,7 +58,7 @@ def build_launch_command(
 ) -> list[str]:
     """Build the command line used to launch kicad_mcp.ui_panel."""
     python_exe = find_python_executable(repo_root=repo_root)
-    command = [python_exe, "-m", "kicad_mcp.ui_panel"]
+    command = [python_exe, "-m", "kicad_mcp.ui_panel", "--watch-kicad", "--exit-on-kicad-close"]
     workspace_dir, project_name = derive_project_context(board_path)
     if workspace_dir:
         command.extend(["--workspace", workspace_dir])
