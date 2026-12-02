@@ -1,6 +1,11 @@
 import unittest
 from unittest.mock import patch
 
+from kicad_mcp.agent_router import (
+    PHASE_SPECS,
+    classify_phase,
+    resolve_phase,
+)
 from kicad_mcp.ollama_chat import (
     MUTATING_TOOLS,
     OllamaChatSession,
@@ -131,6 +136,66 @@ class OllamaChatTests(unittest.TestCase):
         self.assertEqual(len(result["tool_calls"]), 1)
         self.assertTrue(result["tool_calls"][0]["outcome"]["declined"])
         self.assertEqual(result["reply"], "Okay, I did not create the project.")
+
+    def test_agent_router_classifies_phases_and_keeps_sticky_followups(self):
+        self.assertEqual(
+            classify_phase("Calculate a 12V to 3.3V voltage divider"),
+            "architect",
+        )
+        self.assertEqual(
+            classify_phase("Add resistor R1 and run ERC on the schematic"),
+            "schematic",
+        )
+        self.assertEqual(
+            classify_phase("Place footprints and set PCB clearance constraints"),
+            "layout",
+        )
+        self.assertEqual(
+            classify_phase("Export Gerber manufacturing files and BOM"),
+            "verify",
+        )
+        # Short follow-up stays in current phase
+        self.assertEqual(
+            classify_phase("Yes, go ahead", current_phase="schematic"),
+            "schematic",
+        )
+        self.assertEqual(resolve_phase("all", "Run ERC"), "all")
+        self.assertEqual(resolve_phase("layout", "Run ERC"), "layout")
+        with self.assertRaises(ValueError):
+            resolve_phase("invalid_phase", "hello")
+
+    def test_session_filters_tools_per_phase_in_ollama_payload(self):
+        captured_payloads = []
+
+        def _fake_http(_url, payload=None, timeout=120.0):
+            captured_payloads.append(payload)
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": "Done.",
+                }
+            }
+
+        with patch("kicad_mcp.ollama_chat._http_json", side_effect=_fake_http):
+            session = OllamaChatSession(model="kicad-offline", phase_mode="auto", think=False)
+            res_arch = session.send("Calculate an RC lowpass filter for 1 kHz")
+            res_layout = session.send("Place PCB footprints and check board outline")
+            session.set_phase_mode("all")
+            res_all = session.send("Show everything")
+
+        self.assertEqual(res_arch["phase"], "architect")
+        self.assertLess(res_arch["active_tool_count"], res_arch["total_tool_count"])
+        arch_names = {t["function"]["name"] for t in captured_payloads[0]["tools"]}
+        self.assertTrue(arch_names.issubset(PHASE_SPECS["architect"].tools))
+        self.assertFalse(captured_payloads[0]["think"])
+
+        self.assertEqual(res_layout["phase"], "layout")
+        layout_names = {t["function"]["name"] for t in captured_payloads[1]["tools"]}
+        self.assertTrue(layout_names.issubset(PHASE_SPECS["layout"].tools))
+        self.assertNotIn("add_component", layout_names)
+
+        self.assertEqual(res_all["phase"], "all")
+        self.assertEqual(res_all["active_tool_count"], res_all["total_tool_count"])
 
 
 if __name__ == "__main__":

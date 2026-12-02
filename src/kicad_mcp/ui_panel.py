@@ -12,15 +12,25 @@ from pathlib import Path
 from tkinter import messagebox, scrolledtext, ttk
 from typing import Any
 
+from .agent_router import VALID_PHASE_MODES
 from .core import workspace_root
+from .ipc_bridge import format_live_selection_context, get_ipc_client
 from .ollama_chat import (
     DEFAULT_MODEL,
     DEFAULT_OLLAMA_HOST,
     MUTATING_TOOLS,
     OllamaChatSession,
     dispatch_tool_call,
+    is_loopback_url,
     list_ollama_models,
+    test_provider_connection,
 )
+from .settings import (
+    get_active_provider_config,
+    load_settings,
+    save_settings,
+)
+from .settings_dialog import SettingsDialog
 
 
 def is_mutating_tool(tool_name: str) -> bool:
@@ -157,25 +167,47 @@ class KiCadAssistantWindow:
         watch_kicad: bool = False,
         exit_on_kicad_close: bool = False,
     ) -> None:
-        if workspace:
-            os.environ["KICAD_MCP_WORKSPACE"] = str(Path(workspace).expanduser().resolve())
+        self.settings = load_settings()
+        runtime_cfg = self.settings["runtime"]
+        provider_cfg = get_active_provider_config(self.settings)
 
-        self.host = host
+        effective_workspace = workspace or runtime_cfg.get("default_workspace") or ""
+        if effective_workspace:
+            os.environ["KICAD_MCP_WORKSPACE"] = str(
+                Path(effective_workspace).expanduser().resolve()
+            )
+
+        use_saved_provider = (model == DEFAULT_MODEL and host == DEFAULT_OLLAMA_HOST)
+        active_provider = provider_cfg["id"] if use_saved_provider else "ollama"
+        active_api_type = provider_cfg["api_type"] if use_saved_provider else "ollama"
+        active_host = provider_cfg["base_url"] if use_saved_provider else host
+        active_model = (provider_cfg.get("model") or model) if use_saved_provider else model
+        active_api_key = provider_cfg.get("api_key", "") if use_saved_provider else ""
+        allow_remote = bool(self.settings.get("allow_online_apis", False))
+        if not allow_remote and not is_loopback_url(active_host):
+            active_provider = "ollama"
+            active_api_type = "ollama"
+            active_host = DEFAULT_OLLAMA_HOST
+            active_model = DEFAULT_MODEL
+            active_api_key = ""
+
+        self.host = active_host
         self._watch_kicad = watch_kicad
         self._exit_on_kicad_close = exit_on_kicad_close
         self._saw_kicad = False
         self._kicad_visible = not watch_kicad
         self.root = tk.Tk()
-        self.root.title("KiCad MCP Assistant (Offline)")
-        self._panel_w = 540
+        self.root.title("KiCad MCP Assistant")
+        self._panel_w = 580
         self._panel_h = 680
         self._bubble_size = 72
         self._mode = "hidden"
         self._bubble_pos: tuple[int, int] | None = None
 
-        self.always_on_top_var = tk.BooleanVar(value=True)
-        self.confirm_edits_var = tk.BooleanVar(value=True)
-        self.model_var = tk.StringVar(value=model)
+        self.always_on_top_var = tk.BooleanVar(value=bool(runtime_cfg.get("always_on_top", True)))
+        self.confirm_edits_var = tk.BooleanVar(value=bool(runtime_cfg.get("confirm_edits", True)))
+        self.model_var = tk.StringVar(value=active_model)
+        self.phase_var = tk.StringVar(value=str(runtime_cfg.get("phase_mode", "auto")))
         self.project_var = tk.StringVar(value=project_name)
         self.workspace_var = tk.StringVar(value=str(workspace_root()))
         self.status_var = tk.StringVar(value="Ready (offline localhost)")
@@ -186,9 +218,16 @@ class KiCadAssistantWindow:
         self._drag_origin = (0, 0)
         self._drag_moved = False
         self.session = OllamaChatSession(
-            model=model,
-            host=host,
+            model=active_model,
+            host=active_host,
+            allow_remote=allow_remote,
             confirm_mutating_tool=self._confirm_mutating_tool,
+            num_ctx=int(runtime_cfg.get("num_ctx", 4096)),
+            phase_mode=str(runtime_cfg.get("phase_mode", "auto")),
+            think=False if runtime_cfg.get("disable_thinking", True) else None,
+            api_type=active_api_type,
+            api_key=active_api_key,
+            provider_name=active_provider,
         )
 
         self.panel_frame = ttk.Frame(self.root)
@@ -235,19 +274,33 @@ class KiCadAssistantWindow:
         self.model_combo.bind("<<ComboboxSelected>>", self._on_model_changed)
 
         ttk.Button(top_frame, text="Refresh", command=lambda: self._refresh_models(True)).pack(
+            side=tk.LEFT, padx=(0, 4)
+        )
+        ttk.Button(top_frame, text="Settings", command=self._open_settings).pack(
             side=tk.LEFT, padx=(0, 8)
         )
+        self.mode_badge = tk.Label(
+            top_frame,
+            text="OFFLINE",
+            bg="#15803d",
+            fg="#ffffff",
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=2,
+        )
+        self.mode_badge.pack(side=tk.RIGHT, padx=(4, 0))
         ttk.Checkbutton(
             top_frame,
             text="Always on top",
             variable=self.always_on_top_var,
             command=self._apply_topmost,
-        ).pack(side=tk.LEFT, padx=(0, 8))
+        ).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Checkbutton(
             top_frame,
             text="Confirm edits",
             variable=self.confirm_edits_var,
         ).pack(side=tk.LEFT)
+        self._update_mode_badge()
 
         proj_frame = ttk.Frame(self.panel_frame, padding=(8, 0, 8, 6))
         proj_frame.pack(fill=tk.X)
@@ -258,9 +311,19 @@ class KiCadAssistantWindow:
             state="readonly",
         ).grid(row=0, column=1, sticky=tk.EW, padx=(4, 8))
         ttk.Label(proj_frame, text="Project:").grid(row=0, column=2, sticky=tk.W)
-        ttk.Entry(proj_frame, textvariable=self.project_var, width=18).grid(
-            row=0, column=3, sticky=tk.EW, padx=(4, 0)
+        ttk.Entry(proj_frame, textvariable=self.project_var, width=16).grid(
+            row=0, column=3, sticky=tk.EW, padx=(4, 8)
         )
+        ttk.Label(proj_frame, text="Phase:").grid(row=0, column=4, sticky=tk.W)
+        self.phase_combo = ttk.Combobox(
+            proj_frame,
+            textvariable=self.phase_var,
+            values=list(VALID_PHASE_MODES),
+            width=10,
+            state="readonly",
+        )
+        self.phase_combo.grid(row=0, column=5, sticky=tk.W, padx=(4, 0))
+        self.phase_combo.bind("<<ComboboxSelected>>", self._on_phase_changed)
         proj_frame.columnconfigure(1, weight=1)
 
         action_frame = ttk.Frame(self.panel_frame, padding=(8, 0, 8, 6))
@@ -284,6 +347,11 @@ class KiCadAssistantWindow:
             action_frame,
             text="Auto-Fix",
             command=lambda: self._run_project_check("auto_fix_schematic"),
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(
+            action_frame,
+            text="Live Selection",
+            command=lambda: self._run_quick_tool("get_live_selection", {}),
         ).pack(side=tk.LEFT, padx=(0, 4))
         ttk.Button(
             action_frame,
@@ -484,6 +552,15 @@ class KiCadAssistantWindow:
             self.session.model = selected
             self.status_var.set(f"Active model: {selected}")
 
+    def _on_phase_changed(self, _event: Any = None) -> None:
+        selected = self.phase_var.get().strip()
+        if selected:
+            self.session.set_phase_mode(selected)
+            self.status_var.set(
+                f"Phase mode: {self.session.phase_mode} "
+                f"({len(self.session.tools)}/{len(self.session.all_tools)} tools)"
+            )
+
     def _append_transcript(self, speaker: str, text: str) -> None:
         def _insert() -> None:
             self.transcript.configure(state=tk.NORMAL)
@@ -533,25 +610,86 @@ class KiCadAssistantWindow:
         done.wait()
         return decision["approved"]
 
+    def _update_mode_badge(self) -> None:
+        if not hasattr(self, "mode_badge"):
+            return
+        if is_loopback_url(self.session.host):
+            self.mode_badge.configure(text=f"OFFLINE ({self.session.provider_name})", bg="#15803d")
+        else:
+            self.mode_badge.configure(text=f"ONLINE ({self.session.provider_name})", bg="#b45309")
+
+    def _open_settings(self) -> None:
+        SettingsDialog(
+            parent=self.root,
+            current_settings=self.settings,
+            on_save=self._apply_settings,
+        )
+
+    def _apply_settings(self, new_settings: dict[str, Any]) -> None:
+        saved_path = save_settings(new_settings)
+        self.settings = load_settings(saved_path)
+        runtime_cfg = self.settings["runtime"]
+        provider_cfg = get_active_provider_config(self.settings)
+        allow_remote = bool(self.settings.get("allow_online_apis", False))
+
+        default_ws = str(runtime_cfg.get("default_workspace") or "").strip()
+        if default_ws:
+            resolved_ws = str(Path(default_ws).expanduser().resolve())
+            os.environ["KICAD_MCP_WORKSPACE"] = resolved_ws
+            self.workspace_var.set(resolved_ws)
+
+        self.always_on_top_var.set(bool(runtime_cfg.get("always_on_top", True)))
+        self.confirm_edits_var.set(bool(runtime_cfg.get("confirm_edits", True)))
+        self._apply_topmost()
+
+        phase_mode = str(runtime_cfg.get("phase_mode", "auto"))
+        self.phase_var.set(phase_mode)
+        self.host = str(provider_cfg["base_url"])
+        model_name = str(provider_cfg.get("model") or DEFAULT_MODEL)
+        self.model_var.set(model_name)
+
+        self.session.configure_provider(
+            provider_name=str(provider_cfg["id"]),
+            api_type=str(provider_cfg["api_type"]),
+            base_url=self.host,
+            model=model_name,
+            api_key=str(provider_cfg.get("api_key") or ""),
+            allow_remote=allow_remote,
+            num_ctx=int(runtime_cfg.get("num_ctx", 4096)),
+            think=False if runtime_cfg.get("disable_thinking", True) else None,
+            phase_mode=phase_mode,
+        )
+        self._update_mode_badge()
+        self._append_transcript(
+            "System",
+            f"Settings saved ({saved_path}). Active provider: {self.session.provider_name} "
+            f"[{self.session.api_type}] model={self.session.model}.",
+        )
+        self._refresh_models(async_run=True)
+
     def _refresh_models(self, async_run: bool = False) -> None:
         def _fetch() -> None:
             try:
-                models = list_ollama_models(host=self.host)
-                names = [str(item["name"]) for item in models if item.get("name")]
+                res = test_provider_connection(
+                    api_type=self.session.api_type,
+                    base_url=self.session.host,
+                    api_key=self.session.api_key,
+                    allow_remote=self.session.allow_remote,
+                )
+                names = [str(name) for name in (res.get("models") or []) if name]
+                detail = str(res.get("detail") or f"Connected to {self.session.host}")
             except Exception as exc:
                 self.root.after(
-                    0, lambda: self.status_var.set(f"Ollama unavailable: {exc}")
+                    0, lambda: self.status_var.set(f"{self.session.provider_name} unavailable: {exc}")
                 )
                 return
 
             def _apply() -> None:
                 self.model_combo["values"] = names
-                if names and self.model_var.get() not in names:
+                if names and not self.model_var.get().strip():
                     self.model_var.set(names[0])
                     self.session.model = names[0]
-                self.status_var.set(
-                    f"Connected to {self.host} ({len(names)} local models)"
-                )
+                self.status_var.set(detail)
 
             self.root.after(0, _apply)
 
@@ -604,14 +742,24 @@ class KiCadAssistantWindow:
         self._on_model_changed()
         self.input_entry.delete(0, tk.END)
         project = self.project_var.get().strip()
-        effective_prompt = (
-            f"[Active KiCad project: {project}]\n{prompt}" if project else prompt
-        )
         self._append_transcript("You", prompt)
         self._set_busy(True, f"Thinking with {self.session.model}...")
 
         def _worker() -> None:
             try:
+                prefix_lines: list[str] = []
+                if project:
+                    prefix_lines.append(f"[Active KiCad project: {project}]")
+                try:
+                    live_sel = get_ipc_client().get_live_selection(timeout_ms=400)
+                    sel_ctx = format_live_selection_context(live_sel)
+                    if sel_ctx:
+                        prefix_lines.append(sel_ctx)
+                except Exception:
+                    pass
+                effective_prompt = (
+                    "\n".join(prefix_lines) + "\n" + prompt if prefix_lines else prompt
+                )
                 result = self.session.send(
                     effective_prompt,
                     on_tool_event=lambda event: self._append_transcript(
@@ -620,10 +768,13 @@ class KiCadAssistantWindow:
                     ),
                 )
                 self._append_transcript(
-                    f"Assistant ({result['model']})",
+                    f"Assistant ({result['model']} | {result['phase']} {result['active_tool_count']}/{result['total_tool_count']} tools)",
                     result["reply"] or "(empty response)",
                 )
-                self._set_busy(False, f"Ready ({self.session.model})")
+                self._set_busy(
+                    False,
+                    f"Ready ({self.session.model} | phase={result['phase']} {result['active_tool_count']}/{result['total_tool_count']} tools)",
+                )
             except Exception as exc:
                 self._append_transcript("Error", str(exc))
                 self._set_busy(False, "Error communicating with Ollama")

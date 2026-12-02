@@ -27,6 +27,18 @@ from .calculations import (
     calculate_voltage_divider as _calculate_voltage_divider,
 )
 from .core import compliance_questions, empty_board_text, project_path, workspace_root
+from .ipc_bridge import get_ipc_client
+from .layout_engine import (
+    add_copper_zone_and_stitching as _add_copper_zone_and_stitching,
+    calculate_controlled_impedance as _calculate_controlled_impedance,
+    optimize_placement as _optimize_placement,
+    run_local_autorouter as _run_local_autorouter,
+)
+from .library_engine import (
+    extract_datasheet_part_spec as _extract_datasheet_part_spec,
+    generate_ipc7351_footprint as _generate_ipc7351_footprint,
+    generate_kicad_symbol as _generate_kicad_symbol,
+)
 
 
 mcp = FastMCP(
@@ -1853,6 +1865,209 @@ def review_compliance(
         "and obtain required testing/certification."
     )
     return result
+
+
+@mcp.tool()
+def get_kicad_ipc_status() -> dict[str, object]:
+    """Report KiCad 10 official IPC API (kipy) status and active dual-mode backend."""
+    return get_ipc_client().get_status()
+
+
+@mcp.tool()
+def get_live_selection() -> dict[str, object]:
+    """Read currently selected footprints, nets, tracks, vias, and zones from the open KiCad 10 PCB Editor."""
+    return get_ipc_client().get_live_selection()
+
+
+@mcp.tool()
+def get_live_board_summary() -> dict[str, object]:
+    """Inspect the live open KiCad 10 PCB (copper layers, stackup, item/net counts, and selection) over IPC."""
+    return get_ipc_client().get_live_board_summary()
+
+
+@mcp.tool()
+def refill_live_zones(block: bool = True) -> dict[str, object]:
+    """Refill copper zones in the currently open KiCad 10 PCB Editor over IPC."""
+    return get_ipc_client().refill_live_zones(block=block)
+
+
+@mcp.tool()
+def move_footprint_live(
+    reference: str,
+    x_mm: float,
+    y_mm: float,
+    rotation_degrees: float | None = None,
+) -> dict[str, object]:
+    """Move or rotate a footprint in-memory in KiCad 10 PCB Editor inside a single Undo commit."""
+    return get_ipc_client().move_footprint_live(
+        reference=reference,
+        x_mm=x_mm,
+        y_mm=y_mm,
+        rotation_degrees=rotation_degrees,
+    )
+
+
+@mcp.tool()
+def calculate_controlled_impedance(
+    target_ohm: float = 50.0,
+    dielectric_height_mm: float = 0.21,
+    er: float = 4.6,
+    copper_thickness_mm: float = 0.035,
+    mode: str = "microstrip",
+    diff_gap_mm: float = 0.15,
+    project_name: str | None = None,
+    netclass_name: str | None = None,
+) -> dict[str, object]:
+    """Solve 50-Ohm microstrip or 90/100-Ohm differential trace width and optionally write a KiCad Net Class."""
+    return _calculate_controlled_impedance(
+        target_ohm=target_ohm,
+        dielectric_height_mm=dielectric_height_mm,
+        er=er,
+        copper_thickness_mm=copper_thickness_mm,
+        mode=mode,
+        diff_gap_mm=diff_gap_mm,
+        project_name=project_name,
+        netclass_name=netclass_name,
+    )
+
+
+@mcp.tool()
+def optimize_placement(
+    project_name: str,
+    locked_refs: list[str] | None = None,
+    margin_mm: float = 4.0,
+    min_spacing_mm: float = 3.5,
+    iterations: int = 250,
+    apply_changes: bool = False,
+) -> dict[str, object]:
+    """Run functional & EMI-aware HPWL simulated-annealing PCB placement optimization (dry-run by default)."""
+    return _optimize_placement(
+        project_name=project_name,
+        locked_refs=locked_refs,
+        margin_mm=margin_mm,
+        min_spacing_mm=min_spacing_mm,
+        iterations=iterations,
+        apply_changes=apply_changes,
+    )
+
+
+@mcp.tool()
+def add_copper_zone_and_stitching(
+    project_name: str,
+    net_name: str = "GND",
+    layers: list[str] | None = None,
+    clearance_mm: float = 0.25,
+    edge_inset_mm: float = 0.5,
+    add_via_stitching: bool = True,
+    max_freq_ghz: float = 2.4,
+    via_pitch_mm: float | None = None,
+    keepout_box_mm: list[float] | None = None,
+) -> dict[str, object]:
+    """Add deterministic GND/power copper pour zones, optional RF keepout box, and lambda/20 via stitching."""
+    ko_tuple = (
+        (float(keepout_box_mm[0]), float(keepout_box_mm[1]), float(keepout_box_mm[2]), float(keepout_box_mm[3]))
+        if keepout_box_mm and len(keepout_box_mm) == 4
+        else None
+    )
+    return _add_copper_zone_and_stitching(
+        project_name=project_name,
+        net_name=net_name,
+        layers=layers,
+        clearance_mm=clearance_mm,
+        edge_inset_mm=edge_inset_mm,
+        add_via_stitching=add_via_stitching,
+        max_freq_ghz=max_freq_ghz,
+        via_pitch_mm=via_pitch_mm,
+        keepout_box_mm=ko_tuple,
+    )
+
+
+@mcp.tool()
+def run_local_autorouter(
+    project_name: str,
+    engine: str = "auto",
+    max_passes: int = 20,
+) -> dict[str, object]:
+    """Run a local offline PCB autorouter (Freerouting JAR or KiCadRoutingTools) with zero cloud calls."""
+    return _run_local_autorouter(
+        project_name=project_name,
+        engine=engine,
+        max_passes=max_passes,
+    )
+
+
+@mcp.tool()
+def extract_datasheet_part_spec(pdf_path: str, max_pages: int = 40) -> dict[str, object]:
+    """Scan a local PDF datasheet offline for pin table candidates and mechanical outline pages."""
+    return _extract_datasheet_part_spec(pdf_path=pdf_path, max_pages=max_pages)
+
+
+@mcp.tool()
+def generate_custom_symbol(
+    project_name: str,
+    part_name: str,
+    pins: list[dict[str, object]],
+    reference_prefix: str = "U",
+    footprint_id: str = "",
+    datasheet: str = "",
+    description: str = "",
+    expected_pin_count: int | None = None,
+    has_exposed_pad: bool = False,
+) -> dict[str, object]:
+    """Generate a KLC-validated 100-mil-grid KiCad 10 .kicad_sym symbol with deterministic ERC pin types."""
+    return _generate_kicad_symbol(
+        project_name=project_name,
+        part_name=part_name,
+        pins=pins,
+        reference_prefix=reference_prefix,
+        footprint_id=footprint_id,
+        datasheet=datasheet,
+        description=description,
+        expected_pin_count=expected_pin_count,
+        has_exposed_pad=has_exposed_pad,
+    )
+
+
+@mcp.tool()
+def generate_ipc7351_footprint(
+    project_name: str,
+    part_name: str,
+    package_family: str,
+    pin_count: int,
+    body_x_mm: float,
+    body_y_mm: float,
+    pitch_mm: float,
+    lead_width_mm: float,
+    lead_length_mm: float,
+    view_orientation: str = "TOP_VIEW",
+    body_height_mm: float = 1.0,
+    ep_x_mm: float = 0.0,
+    ep_y_mm: float = 0.0,
+    density_level: str = "B",
+    add_thermal_vias: bool = False,
+    step_model_path: str = "",
+) -> dict[str, object]:
+    """Generate a top-view IPC-7351B .kicad_mod footprint (with 55-65% EP windowpane paste & KLC check)."""
+    return _generate_ipc7351_footprint(
+        project_name=project_name,
+        spec_dict={
+            "part_name": part_name,
+            "package_family": package_family,
+            "view_orientation": view_orientation,
+            "pin_count": pin_count,
+            "body_x_mm": body_x_mm,
+            "body_y_mm": body_y_mm,
+            "body_height_mm": body_height_mm,
+            "pitch_mm": pitch_mm,
+            "lead_width_mm": lead_width_mm,
+            "lead_length_mm": lead_length_mm,
+            "ep_x_mm": ep_x_mm,
+            "ep_y_mm": ep_y_mm,
+            "density_level": density_level,
+            "add_thermal_vias": add_thermal_vias,
+            "step_model_path": step_model_path,
+        },
+    )
 
 
 def main() -> None:
