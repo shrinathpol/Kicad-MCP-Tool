@@ -1,11 +1,12 @@
 # GitHub Copilot Instructions — KiCad MCP Tool
 
 This repository provides a local, offline-first KiCad 10 MCP server (`kicad-mcp`), an Ollama chat bridge (`kicad-mcp-chat`), a floating Tkinter assistant (`kicad-mcp-ui`), a KiCad 10 PCB Editor `ActionPlugin`, and an optional offline CUDA QLoRA trainer (`kicad-mcp-train`).
+The trainer uses NVIDIA CUDA only; verify the NVIDIA device with `nvidia-smi` and `torch.cuda.get_device_name()` before training. Do not select or fall back to Intel integrated graphics.
 
 ## 1. Environment & Key Commands (Windows / KiCad 10)
 - **KiCad 10 install:** `C:\Program Files\KiCad\10.0` (`kicad-cli.exe`, bundled Python for `pcbnew`).
 - **Virtual environment:** `.venv` (Python 3.14.6, CUDA-enabled PyTorch + `kicad-sch-api` + `mcp`).
-- **Run full unit test suite (33 tests):**
+- **Run the full unit test suite:**
   ```powershell
   .\.venv\Scripts\python.exe -m unittest discover -s tests -v
   ```
@@ -15,16 +16,21 @@ This repository provides a local, offline-first KiCad 10 MCP server (`kicad-mcp`
   .\.venv\Scripts\kicad-mcp-ui.exe --model kicad-offline --workspace .\projects
   ```
 - **Rebuild local Ollama model:** `ollama create kicad-offline -f .\models\Modelfile.kicad-offline`
-- **Train offline CUDA LoRA adapter (supports repeatable `--reference-project`):**
+- **Automatically discover, then train on NVIDIA CUDA (Ctrl+C or 80% held-out next-token accuracy stops the run):**
   ```powershell
-  .\.venv\Scripts\kicad-mcp-train.exe --model ".\models\Qwen2.5-0.5B-Instruct" --output ".\models\kicad-adapter" --sequence-length 128 --max-steps 25
+  .\.venv\Scripts\python.exe -m kicad_mcp.training --auto-discover-github --github-reference-query "LoRa KiCad PCB license:MIT" --until-stopped --target-validation-accuracy 0.8 --eval-steps 25 --model ".\models\Qwen2.5-0.5B-Instruct" --output ".\models\kicad-adapter-exp-01" --docs-root ".\training-data\manuals\KiCad-10.0" --sequence-length 128 --batch-size 2 --gradient-accumulation-steps 4 --reference-project ".\projects\STM32L0-ESP32-Breakout-Board-master" --reference-project ".\projects\ESP32-WROOM-Development-Board-main" --reference-schematic ".\projects\ble_speaker_20w\ble_speaker_20w.kicad_sch"
+  ```
+- **Optional reference download without starting training:**
+  ```powershell
+  .\.venv\Scripts\python.exe -m kicad_mcp.fetch_references --query "ESP32 KiCad PCB project license:MIT" --query "ESP32 mini PCB license:MIT" --max-repositories 2
   ```
 
 ## 2. Architecture & Reference Documents
-- `src/kicad_mcp/server.py` — 21 MCP tools including `create_project`, `add_component` (100-mil grid snap + passive text placement), `connect_component_pins` (90° orthogonal default-width deduplicated wires), `attach_power_symbol` (BFS stacked-pin deduplication), `label_component_pin` (outward wire stubs + 180° left-facing labels), `check_schematic_rules`, `auto_fix_schematic`, `run_erc`, `run_drc`, `place_footprint`, `set_board_constraints`, `export_bom`, `export_manufacturing_files`.
+- `src/kicad_mcp/server.py` — 26 MCP tools including `calculate_ohms_law`, `calculate_voltage_divider` (loaded/tolerance-aware), `calculate_led_series_resistor`, `calculate_rc_lowpass`, `auto_size_board_outline` (preliminary fit to placed footprints), `create_project`, `add_component` (100-mil grid snap + passive text placement), `connect_component_pins` (90° orthogonal default-width deduplicated wires), `attach_power_symbol` (BFS stacked-pin deduplication), `label_component_pin` (outward wire stubs + 180° left-facing labels), `check_schematic_rules`, `auto_fix_schematic`, `run_erc`, `run_drc`, `place_footprint` (supports arbitrary angles, including 45°), `set_board_constraints`, `export_bom`, `export_manufacturing_files`.
 - `src/kicad_mcp/ollama_chat.py` — Loopback-only Ollama bridge with `MUTATING_TOOLS` confirmation.
 - `src/kicad_mcp/ui_panel.py` & `kicad_plugin/kicad_mcp_assistant_plugin.py` — Floating UI panel + KiCad 10 `ActionPlugin`.
-- `src/kicad_mcp/training.py` — Offline CUDA QLoRA trainer (automatically ingests `KICAD_DESIGN_RULES.md`, `PCB_DESIGN_GUIDE.md`, `EDA_AI_FAILURE_MODES_AND_LIBRARY_GUIDE.md`, all MCP tools, and optional `--reference-project` boards).
+- `src/kicad_mcp/training.py` — CUDA QLoRA trainer with opt-in bounded GitHub project discovery, held-out evaluation, 80% next-token target, and graceful Ctrl+C save. Automatically ingests verified records from `training-data/feedback`.
+- `MODEL_TRAINING.md` — NVIDIA setup, one-command training, reference discovery, failure-feedback format, and accuracy/stopping limitations.
 - Full engineering references in repo root:
   - `KICAD_DESIGN_RULES.md` — Canonical KiCad schematic/PCB rules.
   - `PCB_DESIGN_GUIDE.md` — 4-layer stackups, 50-Ohm RF/CPWG/antenna keepouts, Li-ion safety, IPC/FCC/CE/WPC-BIS standards, KiCad Net Classes, ERC/DRC fixes, and pre-fab checklist.

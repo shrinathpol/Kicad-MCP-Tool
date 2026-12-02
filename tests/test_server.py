@@ -14,9 +14,11 @@ from kicad_mcp.server import (
     add_net_label,
     attach_power_symbol,
     auto_fix_schematic,
+    auto_size_board_outline,
     check_schematic_rules,
     connect_component_pins,
     create_project,
+    place_footprint,
     search_footprints,
     set_board_constraints,
     search_kicad_docs,
@@ -70,6 +72,69 @@ class KiCadDiscoveryTests(unittest.TestCase):
             with patch.dict(os.environ, {"KICAD_CLI": str(missing_cli)}, clear=True):
                 with self.assertRaises(FileNotFoundError):
                     _find_kicad_cli()
+
+
+class BoardOutlineSizingTests(unittest.TestCase):
+    def test_auto_size_calls_kicad_bridge_for_existing_board(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = Path(temp_dir) / "outline_test"
+            project.mkdir()
+            board = project / "outline_test.kicad_pcb"
+            board.touch()
+            with patch.dict(
+                os.environ, {"KICAD_MCP_WORKSPACE": temp_dir}, clear=True
+            ), patch(
+                "kicad_mcp.server._run_pcbnew",
+                return_value={"width_mm": 30.0, "height_mm": 22.0},
+            ) as run_pcbnew:
+                result = auto_size_board_outline("outline_test", margin_mm=3)
+
+        self.assertEqual(result["width_mm"], 30.0)
+        request = run_pcbnew.call_args.args[0]
+        self.assertEqual(request["operation"], "auto_size_board_outline")
+        self.assertEqual(request["margin_mm"], 3)
+
+    def test_auto_size_rejects_unreasonable_margin(self):
+        with self.assertRaises(ValueError):
+            auto_size_board_outline("outline_test", margin_mm=0)
+
+
+class FootprintPlacementTests(unittest.TestCase):
+    def test_place_footprint_accepts_45_degree_rotation(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = Path(temp_dir) / "rotation_test"
+            project.mkdir()
+            (project / "rotation_test.kicad_pcb").touch()
+            library_root = Path(temp_dir) / "footprints"
+            (library_root / "Resistor_SMD.pretty").mkdir(parents=True)
+            component = {
+                "footprint": "Resistor_SMD:R_0603_1608Metric",
+                "value": "1k",
+                "nets": {},
+            }
+            with patch.dict(
+                os.environ, {"KICAD_MCP_WORKSPACE": temp_dir}, clear=True
+            ), patch(
+                "kicad_mcp.server._schematic_netlist",
+                return_value={"R1": component},
+            ), patch(
+                "kicad_mcp.server._kicad_footprint_roots",
+                return_value=[library_root],
+            ), patch(
+                "kicad_mcp.server._run_pcbnew",
+                return_value={"reference": "R1"},
+            ) as run_pcbnew:
+                place_footprint(
+                    "rotation_test",
+                    "Resistor_SMD:R_0603_1608Metric",
+                    "R1",
+                    10,
+                    20,
+                    rotation_degrees=45,
+                )
+
+        request = run_pcbnew.call_args.args[0]
+        self.assertEqual(request["rotation_degrees"], 45)
 
 
 class OfflineKiCadDocsTests(unittest.TestCase):

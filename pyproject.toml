@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kicad-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Provider-neutral MCP tools for creating and checking KiCad designs"
 readme = "README.md"
 requires-python = ">=3.10"

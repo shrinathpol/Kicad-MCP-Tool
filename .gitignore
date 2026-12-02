@@ -4,6 +4,8 @@ __pycache__/
 .model-download-tools/
 models/*
 !models/Modelfile.kicad-offline
+training-data/public-kicad/
+training-data/manuals/
 *.py[cod]
 *.egg-info/
 *.kicad_prl

@@ -20,6 +20,12 @@ from typing import Any
 import kicad_sch_api as ksa
 from mcp.server.fastmcp import FastMCP
 
+from .calculations import (
+    calculate_led_series_resistor as _calculate_led_series_resistor,
+    calculate_ohms_law as _calculate_ohms_law,
+    calculate_rc_lowpass as _calculate_rc_lowpass,
+    calculate_voltage_divider as _calculate_voltage_divider,
+)
 from .core import compliance_questions, empty_board_text, project_path, workspace_root
 
 
@@ -32,7 +38,13 @@ mcp = FastMCP(
         "BOM availability lookups must remain separate and opt-in). Use "
         "search_kicad_docs for claims about installed KiCad documentation, "
         "search_symbols for installed symbols, and search_footprints for "
-        "installed footprints. Think and ask before designing: before calling "
+        "installed footprints. Use the deterministic circuit calculation tools "
+        "for Ohm's law, divider, LED-resistor, and first-order RC calculations; "
+        "state their assumptions and verify selected parts against datasheets. "
+        "After placing footprints, use auto_size_board_outline only for an "
+        "initial rectangular footprint-bounds fit; keep copper-layer selection "
+        "explicit and verify mechanical and manufacturer constraints. "
+        "Think and ask before designing: before calling "
         "create_project or adding components, review a complete subsystem "
         "checklist and ask the user to confirm missing choices so nothing "
         "essential is forgotten: (1) power source (battery cells/voltage, "
@@ -562,6 +574,64 @@ def search_symbols(query: str, max_results: int = 30) -> dict[str, object]:
                 if len(matches) >= max_results:
                     return {"query": query, "symbols": matches, "truncated": True}
     return {"query": query, "symbols": matches, "truncated": False}
+
+
+@mcp.tool()
+def calculate_ohms_law(
+    voltage_v: float | None = None,
+    current_a: float | None = None,
+    resistance_ohm: float | None = None,
+) -> dict[str, object]:
+    """Derive the missing V, I, or R and DC power from exactly two known values."""
+    return _calculate_ohms_law(voltage_v, current_a, resistance_ohm)
+
+
+@mcp.tool()
+def calculate_voltage_divider(
+    source_voltage_v: float,
+    upper_resistance_ohm: float,
+    lower_resistance_ohm: float,
+    load_resistance_ohm: float | None = None,
+    resistor_tolerance_percent: float = 0,
+    source_tolerance_percent: float = 0,
+) -> dict[str, object]:
+    """Calculate loaded divider output, resistor power, and tolerance bounds."""
+    return _calculate_voltage_divider(
+        source_voltage_v,
+        upper_resistance_ohm,
+        lower_resistance_ohm,
+        load_resistance_ohm,
+        resistor_tolerance_percent,
+        source_tolerance_percent,
+    )
+
+
+@mcp.tool()
+def calculate_led_series_resistor(
+    supply_voltage_v: float,
+    led_forward_voltage_v: float,
+    target_current_a: float,
+) -> dict[str, object]:
+    """Estimate an LED series resistor, rounded up to an E24 value, and its power."""
+    return _calculate_led_series_resistor(
+        supply_voltage_v, led_forward_voltage_v, target_current_a
+    )
+
+
+@mcp.tool()
+def calculate_rc_lowpass(
+    resistance_ohm: float,
+    capacitance_f: float,
+    resistance_tolerance_percent: float = 0,
+    capacitance_tolerance_percent: float = 0,
+) -> dict[str, object]:
+    """Calculate RC time constant, cutoff, and tolerance bounds."""
+    return _calculate_rc_lowpass(
+        resistance_ohm,
+        capacitance_f,
+        resistance_tolerance_percent,
+        capacitance_tolerance_percent,
+    )
 
 
 @mcp.tool()
@@ -1311,6 +1381,25 @@ def search_footprints(query: str, max_results: int = 30) -> dict[str, object]:
 
 
 @mcp.tool()
+def auto_size_board_outline(
+    project_name: str, margin_mm: float = 2.0
+) -> dict[str, object]:
+    """Fit the starter rectangle around placed footprints with a chosen margin."""
+    if not math.isfinite(margin_mm) or not 0 < margin_mm <= 50:
+        raise ValueError("margin_mm must be greater than 0 and no more than 50 mm.")
+    _, _, board = _project_files(project_name)
+    if not board.is_file():
+        raise FileNotFoundError(f"PCB file does not exist: {board}")
+    return _run_pcbnew(
+        {
+            "operation": "auto_size_board_outline",
+            "board_path": str(board),
+            "margin_mm": margin_mm,
+        }
+    )
+
+
+@mcp.tool()
 def place_footprint(
     project_name: str,
     footprint_id: str,
@@ -1319,7 +1408,7 @@ def place_footprint(
     y_mm: float,
     rotation_degrees: float = 0,
 ) -> dict[str, str]:
-    """Place a schematic-matched footprint and assign its KiCad netlist pad nets."""
+    """Place a schematic-matched footprint at any angle, including 45 degrees."""
     _validate_reference(reference)
     _validate_coordinates(x_mm, y_mm, rotation_degrees)
     if ":" not in footprint_id:

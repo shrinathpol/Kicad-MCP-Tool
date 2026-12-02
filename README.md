@@ -12,13 +12,17 @@ Copilot, or other provider API keys.
   connects schematic pins, assigns footprints, and places schematic-matched
   footprints on the PCB.
 - Creates a configurable board outline (default 50 mm x 35 mm) with single-sided
-  routing or an even 2-32 copper-layer stack. KiCad represents single-sided
-  boards using its two-layer stack; keep routing on one copper side.
+  routing or an even 2-32 copper-layer stack. After placing footprints,
+  `auto_size_board_outline` can fit the starter rectangle around their bounds
+  with a chosen margin. This is only a preliminary fit; check the enclosure,
+  connectors, mounting holes, and manufacturer rules. KiCad represents
+  single-sided boards using its two-layer stack; keep routing on one copper side.
 - Supports explicitly marking unused schematic pins as no-connect.
 - Can place net labels directly on component pins.
-- Places schematic-matched board footprints and assigns their pad nets when
-  KiCad's `pcbnew` Python API and footprint libraries are available. Copper
-  routing remains a manual step; the server does not autoroute.
+- Places schematic-matched board footprints (including 45-degree rotations)
+  and assigns their pad nets when KiCad's `pcbnew` Python API and footprint
+  libraries are available. Copper routing remains a manual step; the server
+  does not autoroute.
 - Runs KiCad CLI ERC and DRC, including schematic parity checks, when
   KiCad 10 is installed.
 - Exports Gerber and drill files only after KiCad DRC passes.
@@ -84,10 +88,11 @@ Retrieval remains important because a small adapter cannot memorize every API
 detail. The default training mode does not download model files or make online
 AI calls.
 
-With 24 GB RAM and 4 GB NVIDIA VRAM, start with a small causal model (around
-0.5B parameters), sequence length 128, and the default low-rank adapter. The
-example below uses Qwen2.5-0.5B-Instruct; review its model card and license
-before use.
+With 24 GB RAM and a 4 GB NVIDIA GPU, start with a small causal model (around
+0.5B parameters), sequence length 128, micro-batch 2, and gradient accumulation
+4. The trainer uses gradient checkpointing and 4-bit quantization to stay within
+that memory profile. The example uses Qwen2.5-0.5B-Instruct; review its model
+card and license before use.
 The exact fit depends on the base model and GPU memory already in use. The
 trainer requires CUDA-enabled PyTorch plus the optional dependencies. Install
 the CUDA-enabled PyTorch build selected for your NVIDIA driver from the
@@ -95,6 +100,10 @@ the CUDA-enabled PyTorch build selected for your NVIDIA driver from the
 
 ```powershell
 python -m pip install -e ".[training]"
+
+# Confirm the NVIDIA driver and CUDA-enabled PyTorch see the NVIDIA GPU.
+nvidia-smi
+.\.venv\Scripts\python.exe -c "import torch; assert torch.cuda.is_available(), 'CUDA unavailable'; print(torch.cuda.get_device_name(torch.cuda.current_device()))"
 
 # Provide an existing local causal model directory containing config.json,
 # tokenizer files, and supported model weights (offline mode; no downloads).
@@ -107,13 +116,72 @@ kicad-mcp-train `
 
 The output is a LoRA adapter, not a standalone model. Training uses only the
 local documentation tree, this server's KiCad MCP tool descriptions, and its
-KiCad design workflow; it does not train on user projects. A 4 GB GPU can still
-run out of memory, so close other GPU-heavy applications. `kicad-mcp-train`
-forces offline mode and never downloads model weights automatically; obtain and
-verify the base model directory separately beforehand.
+KiCad design workflow by default. To add local reference boards or individual
+schematics, repeat `--reference-project` or `--reference-schematic`; project
+directories must be readable, while a standalone schematic is summarized
+without reading other project files:
+
+```powershell
+kicad-mcp-train `
+  --model ".\models\Qwen2.5-0.5B-Instruct" `
+  --output ".\models\kicad-adapter-v0.2.0" `
+  --docs-root ".\training-data\manuals\KiCad-10.0" `
+  --sequence-length 128 `
+  --batch-size 2 `
+  --gradient-accumulation-steps 4 `
+  --max-steps 50 `
+  --reference-project ".\projects\STM32L0-ESP32-Breakout-Board-master" `
+  --reference-project ".\projects\ESP32-WROOM-Development-Board-main" `
+  --reference-schematic ".\projects\ble_speaker_20w\ble_speaker_20w.kicad_sch" `
+  --reference-project ".\training-data\public-kicad\Teensy-4.1-example" `
+  --reference-project ".\training-data\public-kicad\IoT12"
+```
+
+Reference schematics are converted to compact summaries of components,
+footprints, wires, labels, and page size; project references can also contribute
+README, BOM, PCB, board-rule, and ERC/DRC report summaries. Use only designs you
+have permission to use for training, and avoid confidential projects. Nine
+official KiCad 10.0 HTML manuals and nine license-identified public hardware
+repositories are available under `training-data`; their sources, revisions,
+and licenses are recorded in [training-data/README.md](./training-data/README.md).
+The trainer is not limited to those examples: repeat `--reference-project` for
+any local KiCad project you have permission to use (including ESP32 Mini
+variants). Supply the exact board/module datasheet separately and verify its
+pinout and footprint; reference-project summaries are not a substitute for
+part-specific engineering checks.
+To find references online without entering repository URLs, first run
+`.\.venv\Scripts\python.exe -m kicad_mcp.fetch_references --query "ESP32 mini PCB license:MIT"`;
+GitHub search is explicitly opt-in, downloads are license-filtered and pinned,
+and discovered projects are automatically included by the later training run.
+Alternatively, add `--auto-discover-github` to the training command to search
+common ESP32, STM32, Arduino, and RP2040 topics before it starts training. It is
+bounded by repository count and size; additional families can be supplied as
+search topics. Without that flag, training does not make network requests.
+Model weights are never downloaded by the trainer. See
+[MODEL_TRAINING.md](./MODEL_TRAINING.md) for the one-command workflow and the
+until-Ctrl+C/80%-held-out-token-accuracy stop options. This 80% language metric
+does not mean 80% circuit-design accuracy. Standards are domain- and
+market-specific: the built-in guides include applicable identifiers
+and workflow, but do not contain all copyrighted IEEE/IEC/IPC standards. Use
+official freely available material or licensed local copies, and verify the
+edition and applicability before relying on any requirement. A 4 GB GPU can
+still run out of memory, so close other GPU-heavy applications.
+
 The base model retains its original general pretraining; KiCad-only training
 data does not erase that knowledge. Keep the assistant's system prompt scoped to
 KiCad and use local documentation retrieval to ground API details.
+Each training run writes a manifest with source-document/dataset hashes,
+base/adapter fingerprints, repository revision and dirty status, plus training
+and held-out sequence counts, validation accuracy, stop reason, settings, and
+loss/runtime metrics. Verified mistake/correction records in
+`training-data\feedback` are included in future runs.
+No fine-tuned model can guarantee 100% electrical or design accuracy, and
+training examples may themselves contain mistakes. Treat model output as a
+draft: verify part numbers, pinouts, ratings, and footprints against the exact
+datasheets and installed KiCad libraries, then run schematic-rule checks and
+ERC/DRC and review unresolved findings before fabrication.
+See [MODEL_TRAINING.md](./MODEL_TRAINING.md) for NVIDIA GPU verification and a
+repeatable training, held-out evaluation, and stabilization workflow.
 
 ### Component datasheets and design constraints
 
@@ -218,7 +286,12 @@ outside this repository directory.
 - `search_footprints`
 - `search_kicad_docs`
 - `search_project_documents`
+- `calculate_ohms_law`
+- `calculate_voltage_divider`
+- `calculate_led_series_resistor`
+- `calculate_rc_lowpass`
 - `create_project`
+- `auto_size_board_outline`
 - `set_board_constraints`
 - `add_component`
 - `connect_component_pins`
@@ -232,5 +305,18 @@ outside this repository directory.
 - `export_manufacturing_files`
 - `review_compliance`
 
+The local assistant can call the circuit calculators during a design conversation.
+They provide deterministic DC/first-order estimates, including a loaded divider
+and component-tolerance bounds. They are not a SPICE engine and do not model
+transistor behavior, switching transients, parasitics, thermal coupling, or PCB
+layout effects; provide real datasheet limits and validate the complete circuit.
+
 When `review_compliance` returns `needs_user_input`, the AI client should ask the
 user the listed questions before making standards-specific design decisions.
+
+## Version and release tracking
+
+The package version is maintained in `pyproject.toml`; unreleased changes are
+tracked in [CHANGELOG.md](./CHANGELOG.md). Use the annotated-tag and release
+checklist in [RELEASING.md](./RELEASING.md). Do not tag an uncommitted or dirty
+worktree.

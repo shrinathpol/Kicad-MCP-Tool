@@ -29,6 +29,7 @@ class UiPanelTests(unittest.TestCase):
     def test_is_mutating_tool_distinguishes_reads_from_edits(self):
         self.assertTrue(is_mutating_tool("create_project"))
         self.assertTrue(is_mutating_tool("place_footprint"))
+        self.assertTrue(is_mutating_tool("auto_size_board_outline"))
         self.assertFalse(is_mutating_tool("get_kicad_status"))
         self.assertFalse(is_mutating_tool("run_drc"))
 

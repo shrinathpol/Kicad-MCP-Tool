@@ -91,6 +91,7 @@ class OllamaChatTests(unittest.TestCase):
 
     def test_mutating_tool_confirmation_blocks_declined_execution(self):
         self.assertIn("create_project", MUTATING_TOOLS)
+        self.assertIn("auto_size_board_outline", MUTATING_TOOLS)
         responses = iter(
             [
                 {

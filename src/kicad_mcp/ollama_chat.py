@@ -27,6 +27,7 @@ MUTATING_TOOLS: frozenset[str] = frozenset(
         "label_component_pin",
         "add_net_label",
         "auto_fix_schematic",
+        "auto_size_board_outline",
         "export_bom",
         "place_footprint",
         "export_manufacturing_files",
